@@ -211,6 +211,7 @@ def test_browse_grids_and_transcript(tmp_path):
         movies = client.get("/").text
         assert 'href="/?movie=1#browse"' in movies and "/art/1/poster.jpg" in movies
         assert 'href="/?show=100#browse"' in client.get("/?tab=shows").text
+        assert 'href="/?tab=shows" data-keep-scroll' in movies  # tabs must not jump to an anchor
         seasons = client.get("/?show=100").text
         assert "/art/201/poster.jpg" in seasons and "/art/205/poster.jpg" in seasons
         assert 'href="/?show=100&season=5#browse"' in seasons.replace("&amp;", "&")

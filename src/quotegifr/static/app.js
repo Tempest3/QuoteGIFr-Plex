@@ -369,3 +369,17 @@ function initGridFilter() {
   });
 }
 document.addEventListener("DOMContentLoaded", initGridFilter);
+
+// Movies / TV tabs reload the page; keep the user where they were instead of jumping.
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-keep-scroll]");
+  if (a) sessionStorage.setItem("qgf:keepScroll", String(window.scrollY));
+});
+(() => {
+  const y = sessionStorage.getItem("qgf:keepScroll");
+  if (y === null) return;
+  sessionStorage.removeItem("qgf:keepScroll");
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+  const restore = () => window.scrollTo(0, Number(y));
+  document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", restore) : restore();
+})();

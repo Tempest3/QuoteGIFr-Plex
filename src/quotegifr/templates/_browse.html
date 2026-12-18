@@ -4,8 +4,8 @@
 {% if b.kind in ("movies", "shows") %}
   <div class="browse-bar">
     <nav class="tabs">
-      <a href="/?tab=movies#browse" {% if b.kind == "movies" %}aria-current="page"{% endif %}>Movies</a>
-      <a href="/?tab=shows#browse" {% if b.kind == "shows" %}aria-current="page"{% endif %}>TV shows</a>
+      <a href="/?tab=movies" data-keep-scroll {% if b.kind == "movies" %}aria-current="page"{% endif %}>Movies</a>
+      <a href="/?tab=shows" data-keep-scroll {% if b.kind == "shows" %}aria-current="page"{% endif %}>TV shows</a>
     </nav>
     <input type="search" class="grid-filter" data-role="grid-filter" placeholder="Filter {{ b.entries | length }} {{ 'movies' if b.kind == 'movies' else 'shows' }}…" aria-label="Filter titles">
   </div>
