@@ -83,6 +83,7 @@ class Hit:
     show_title: str | None
     season: int | None
     episode: int | None
+    loose: int = 0  # 1 = all words matched but not as a phrase
 
     @property
     def label(self) -> str:
@@ -106,6 +107,11 @@ def search(
     fts = to_fts_query(query, prefix=prefix)
     if not fts:
         return []
+    # Relevance tiers instead of raw bm25 (whose tiny differences mostly reward short lines):
+    #   0 = the query's words appear as one contiguous phrase, 1 = all words, anywhere.
+    # Within a tier, results are in natural order: title, season, episode, timestamp.
+    phrase = phrase_query(query)
+    tiered = bool(phrase and phrase != fts)
     where = ["sub_fts MATCH ?"]
     args: list = [fts]
     for col, val in (("m.rating_key", media_key), ("m.show_key", show_key),
@@ -113,19 +119,34 @@ def search(
         if val is not None:
             where.append(f"{col} = ?")
             args.append(val)
+    # The phrase set is materialized separately: referencing sub_fts twice in one
+    # query block made SQLite drop matching rows.
     sql = f"""
+        WITH phrase(id) AS MATERIALIZED (
+            SELECT rowid FROM sub_fts WHERE {"sub_fts MATCH ?" if tiered else "0"}
+        )
         SELECT l.media_key, l.idx, l.start_ms, l.end_ms, l.text,
                snippet(sub_fts, 0, '{HL_OPEN}', '{HL_CLOSE}', '…', 16) AS snippet,
-               m.kind, m.title, m.year, m.show_title, m.season, m.episode
+               m.kind, m.title, m.year, m.show_title, m.season, m.episode,
+               {"p.id IS NULL" if tiered else "0"} AS loose
         FROM sub_fts
         JOIN sub_lines l ON l.id = sub_fts.rowid
         JOIN media m ON m.rating_key = l.media_key
+        LEFT JOIN phrase p ON p.id = l.id
         WHERE {' AND '.join(where)}
-        ORDER BY bm25(sub_fts), m.title, l.idx
+        ORDER BY p.id IS NULL, COALESCE(m.show_title, m.title) COLLATE NOCASE, m.year, m.show_key,
+                 m.season, m.episode, l.start_ms
         LIMIT ? OFFSET ?
     """
-    args += [limit, offset]
-    return [Hit(**dict(r)) for r in conn.execute(sql, args)]
+    tier_args = [phrase] if tiered else []
+    return [Hit(**dict(r)) for r in conn.execute(sql, [*tier_args, *args, limit, offset])]
+
+
+def phrase_query(user_query: str) -> str | None:
+    """All of the query's words, in order, as a single FTS5 phrase (quotes ignored)."""
+    words = [w.strip("'") for w in _WORD.findall(user_query.replace('"', " "))]
+    words = [w for w in words if w]
+    return _quote(" ".join(words)) if len(words) > 1 else None
 
 
 def context(conn: sqlite3.Connection, media_key: int, idx: int, before: int = 5, after: int = 5) -> list[Line]:

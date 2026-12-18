@@ -55,3 +55,32 @@ def test_delete_media_cascades(conn):
     with conn:
         conn.execute("DELETE FROM media WHERE rating_key = 1")
     assert index.search(conn, "vista") == []
+
+
+def test_results_in_natural_order_with_phrase_tier(conn):
+    rows = [  # (key, show, season, episode)
+        (21, 2, 1), (22, 1, 3), (23, 1, 1), (24, 1, 2),
+    ]
+    for key, season, ep in rows:
+        conn.execute("INSERT INTO media (rating_key, kind, title, show_key, show_title, season, episode)"
+                     " VALUES (?, 'episode', 'x', 50, 'Show', ?, ?)", (key, season, ep))
+    conn.execute("INSERT INTO media (rating_key, kind, title, year) VALUES (30, 'movie', 'Another Movie', 1999)")
+    index.replace_lines(conn, 21, [subs.Line(0, 9000, 9500, "Make it so.")])
+    index.replace_lines(conn, 22, [subs.Line(0, 1000, 1500, "So, make it quick."),        # words, not phrase
+                                   subs.Line(1, 5000, 5500, "We must make it so, now.")])
+    index.replace_lines(conn, 23, [subs.Line(0, 7000, 7500, "Make it so, Number One."),
+                                   subs.Line(1, 2000, 2500, "Make it so.")])
+    index.replace_lines(conn, 24, [subs.Line(0, 3000, 3500, "make IT so")])
+    index.replace_lines(conn, 30, [subs.Line(0, 100, 200, "Just make it so!")])
+
+    def order(q, **kw):
+        return [(h.media_key, h.start_ms) for h in index.search(conn, q, **kw)]
+
+    # phrase matches first (alphabetical title, then S/E/time), then the loose match
+    assert order("make it so") == [(30, 100), (23, 2000), (23, 7000), (24, 3000), (22, 5000), (21, 9000),
+                                   (22, 1000)]
+    assert [h.loose for h in index.search(conn, "make it so")] == [0, 0, 0, 0, 0, 0, 1]
+    # a quoted phrase is a single tier: purely natural order
+    assert order('"make it so"', show_key=50) == [(23, 2000), (23, 7000), (24, 3000), (22, 5000), (21, 9000)]
+    # single word: natural order within a season
+    assert order("make", show_key=50, season=1) == [(23, 2000), (23, 7000), (24, 3000), (22, 1000), (22, 5000)]

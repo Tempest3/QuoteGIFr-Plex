@@ -46,17 +46,28 @@
   <p class="notice">“{{ q }}” is too common to search the whole library. Add more words, use "quotes" for an exact phrase, or pick a movie or show first.</p>
 {% elif q %}
   {% if hits %}
-    <ol class="hits" start="{{ (page - 1) * 50 + 1 }}">
+    <div class="hits">
+      {% set ns = namespace(group=None, loose=0) %}
       {% for h in hits %}
-      <li>
-        <a class="hit" href="/clip/{{ h.media_key }}/{{ h.idx }}">
-          <span class="hit-title">{{ h.label }}</span>
-          <span class="hit-time">{{ h.start_ms | ms }}</span>
-          <span class="hit-text">{{ h.snippet | highlight }}</span>
-        </a>
-      </li>
+        {% if h.loose and not ns.loose %}
+          {% if ns.group is not none %}</ul></section>{% endif %}
+          {% set ns.group = None %}{% set ns.loose = 1 %}
+          <p class="tier-divider">Lines with all the words, but not together</p>
+        {% endif %}
+        {% if h.label != ns.group %}
+          {% if ns.group is not none %}</ul></section>{% endif %}
+          {% set ns.group = h.label %}
+          <section class="hit-group"><h3>{{ h.label }}</h3><ul>
+        {% endif %}
+        <li>
+          <a class="hit" href="/clip/{{ h.media_key }}/{{ h.idx }}">
+            <span class="hit-time">{{ h.start_ms | ms }}</span>
+            <span class="hit-text">{{ h.snippet | highlight }}</span>
+          </a>
+        </li>
       {% endfor %}
-    </ol>
+      {% if ns.group is not none %}</ul></section>{% endif %}
+    </div>
     <nav class="pager">
       {% if page > 1 %}<a href="{{ request.url.include_query_params(page=page - 1) }}">← Previous</a>{% endif %}
       {% if more %}<a href="{{ request.url.include_query_params(page=page + 1) }}">More results →</a>{% endif %}
