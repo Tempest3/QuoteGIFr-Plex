@@ -5,8 +5,7 @@ Search the subtitles of every movie and TV episode in your Plex library, pick a 
 A self-hosted rewrite of the 2019 [QuoteGIFr](https://github.com/Acera-chan/QuoteGIFr) class project.
 
 > **Status:** early development. Done: renderer, Plex sync + subtitle index, scoped search,
-> clip editor (line range, trim, captions, preview). Next: Plex login, then R2 publishing.
-> Do not expose it to the internet until Plex login lands.
+> clip editor, Plex sign-in with owner approval. Next: Cloudflare R2 publishing, editor polish.
 
 ## How it works
 
@@ -17,6 +16,13 @@ A self-hosted rewrite of the 2019 [QuoteGIFr](https://github.com/Acera-chan/Quot
 - **Renders are recipes.** Each GIF is stored as its parameters; the file itself is a size-capped
   cache that can be regenerated, and can be published to Cloudflare R2 for long-term links.
 - **Clips are capped** at `MAX_CLIP_MS` (default 10 s), enforced server-side.
+
+## Access
+
+Users sign in with Plex (PIN flow on plex.tv; QuoteGIFr never sees passwords and doesn't keep
+user tokens). The account must own or have been shared this Plex server, and then waits for an
+admin to approve it at `/admin`. The server owner is approved and made admin automatically.
+Shared result pages (`/r/<id>`) and their files are public so they can be pasted into chats.
 
 ## Storage
 
@@ -36,6 +42,10 @@ A self-hosted rewrite of the 2019 [QuoteGIFr](https://github.com/Acera-chan/Quot
 | `PATH_MAP` | | `plexprefix:containerprefix`, `;`-separated, e.g. `/data:/media` |
 | `PUBLIC_URL` | `http://localhost:8080` | External URL; `https://` enables secure cookies |
 | `SESSION_SECRET` | random, saved in `/config` | |
+| `REQUIRE_SERVER_ACCESS` | `true` | Only Plex accounts that own or were shared the server may request access |
+| `RENDER_RATE_PER_HOUR` | `30` | Clips per user per hour (admins exempt) |
+| `INTERACTIVE_RATE_PER_MIN` | `90` | Frame grabs + quick previews per user per minute |
+| `DEV_AUTH_BYPASS` | `false` | Skip sign-in entirely. Local development only |
 | `MAX_CLIP_MS` | `10000` | |
 | `RENDER_CONCURRENCY` | `1` | Simultaneous ffmpeg renders |
 | `RENDER_CACHE_MAX_MB` / `RENDER_CACHE_TTL_HOURS` | `2048` / `48` | |

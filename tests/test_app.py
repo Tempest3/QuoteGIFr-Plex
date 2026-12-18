@@ -38,7 +38,8 @@ def test_healthz_without_auth(tmp_path):
     app, s = _app(tmp_path)
     with TestClient(app) as client:
         assert client.get("/healthz").json()["db"] is True
-        assert client.get("/").status_code == 503  # no login yet and no dev bypass
+        r = client.get("/", follow_redirects=False)  # not signed in, no dev bypass
+        assert r.status_code == 303 and r.headers["location"].startswith("/login")
     assert (tmp_path / "config" / "session.key").exists()
     assert (tmp_path / "cache" / "renders").is_dir()
 

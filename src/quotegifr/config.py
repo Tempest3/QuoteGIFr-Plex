@@ -31,8 +31,12 @@ class Settings(BaseSettings):
     # Web
     public_url: str = "http://localhost:8080"
     session_secret: SecretStr = SecretStr("")
-    # LAN-only development before Plex login exists. Never enable when exposed.
+    # Skips sign-in entirely (every visitor is an admin). Local development only.
     dev_auth_bypass: bool = False
+    # Only Plex accounts that own or were shared this Plex server may request access.
+    require_server_access: bool = True
+    render_rate_per_hour: int = Field(30, ge=1)
+    interactive_rate_per_min: int = Field(90, ge=1)  # frame grabs + quick previews
 
     # Rendering limits
     max_clip_ms: int = Field(10_000, ge=1_000, le=30_000)

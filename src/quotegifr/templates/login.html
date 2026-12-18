@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Sign in · QuoteGIFr{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Sign in</h1>
+  <p>QuoteGIFr turns lines from this Plex server's movies and shows into GIFs. Sign in with the Plex account this server is shared with.</p>
+  {% if error == "noaccess" %}
+    <p class="notice">That Plex account doesn't have access to this server. Ask the server owner to share it with you first.</p>
+  {% elif error == "incomplete" %}
+    <p class="notice">Plex sign-in wasn't completed. Please try again.</p>
+  {% elif error == "plex" %}
+    <p class="notice">Couldn't reach plex.tv. Please try again in a minute.</p>
+  {% endif %}
+  {% if configured %}
+    <form method="post" action="/auth/start">
+      <input type="hidden" name="next" value="{{ next }}">
+      <button type="submit" class="plex">Sign in with Plex</button>
+    </form>
+    <p class="hint">You'll be sent to plex.tv to sign in. QuoteGIFr never sees your password and doesn't keep your Plex token.</p>
+  {% else %}
+    <p class="notice">Sign-in isn't available: this server has no PLEX_URL / PLEX_TOKEN configured.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -6,20 +6,24 @@ import asyncio
 import contextlib
 import logging
 import shutil
+from urllib.parse import urlsplit
+
+import httpx
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import __version__, db, indexer, janitor, jobs, web
+from . import __version__, auth, db, indexer, janitor, jobs, web
 from .config import Settings
 from .index import HL_CLOSE, HL_OPEN
 from .plex import PlexClient
+from .plextv import PLEX_TV, PlexTV
 
 log = logging.getLogger("quotegifr")
 PKG = Path(__file__).parent
@@ -98,6 +102,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             log.warning("DEV_AUTH_BYPASS is on: anyone who can reach this server can use it")
         app.state.db = conn
         app.state.render_queue = jobs.RenderQueue(settings)
+        plextv_http = httpx.Client(base_url=PLEX_TV, timeout=15)
+        if not hasattr(app.state, "plextv_factory"):  # tests inject a fake
+            app.state.plextv_factory = lambda cid: PlexTV(cid, http=plextv_http)
+        if not hasattr(app.state, "server_info"):
+            app.state.server_info = auth.ServerInfo(settings, app.state.plextv_factory(auth.client_id(conn)))
+        app.state.rate_limiter = auth.RateLimiter()
         app.state.preview_sem = asyncio.Semaphore(1)  # frame grabs + quick previews, one at a time
         tasks = [asyncio.create_task(_janitor_loop(settings, conn))]
         if settings.plex_url and settings.plex_token.get_secret_value() and settings.sync_interval_min > 0:
@@ -112,6 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            plextv_http.close()
             conn.close()
 
     app = FastAPI(title="QuoteGIFr", version=__version__, lifespan=lifespan)
@@ -127,7 +138,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.mount("/static", StaticFiles(directory=PKG / "static"), name="static")
 
-    templates = Jinja2Templates(directory=PKG / "templates")
+    templates = Jinja2Templates(
+        directory=PKG / "templates",
+        context_processors=[lambda request: {"current_user": getattr(request.state, "user", None)}],
+    )
     templates.env.filters["highlight"] = highlight
     templates.env.filters["ms"] = fmt_ms
     app.state.templates = templates
@@ -144,9 +158,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse({"status": "ok" if status == 200 else "degraded",
                              "db": ok_db, "ffmpeg": ok_ffmpeg, "version": __version__}, status)
 
+    app.include_router(auth.router)
     app.include_router(web.router)
 
+    @app.exception_handler(auth.AuthRedirect)
+    async def _auth_redirect(request: Request, exc: auth.AuthRedirect):
+        return RedirectResponse(exc.url, 303)
+
+    allowed_origins = {_origin(settings.public_url)}
+
+    @app.middleware("http")
+    async def _same_origin_writes(request: Request, call_next):
+        """Reject state-changing requests from other sites (cookies are SameSite=Lax as well)."""
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = request.headers.get("origin")
+            if origin and origin != _origin(str(request.base_url)) and origin not in allowed_origins:
+                return JSONResponse({"detail": "cross-site request refused"}, status_code=403)
+        return await call_next(request)
+
     return app
+
+
+def _origin(url: str) -> str:
+    u = urlsplit(url)
+    return f"{u.scheme}://{u.netloc}"
 
 
 def app() -> FastAPI:  # uvicorn --factory quotegifr.main:app

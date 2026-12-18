@@ -18,7 +18,9 @@
   <Config Name="PLEX_URL" Target="PLEX_URL" Default="http://plex:32400" Type="Variable" Display="always" Required="true"/>
   <Config Name="PLEX_TOKEN" Target="PLEX_TOKEN" Default="" Type="Variable" Display="always" Required="true" Mask="true" Description="Server owner's X-Plex-Token."/>
   <Config Name="PATH_MAP" Target="PATH_MAP" Default="/data:/media" Type="Variable" Display="always" Required="false" Description="Plex path prefix : container path prefix. Separate multiple with ;"/>
-  <Config Name="PUBLIC_URL" Target="PUBLIC_URL" Default="http://localhost:8080" Type="Variable" Display="always" Required="true"/>
+  <Config Name="PUBLIC_URL" Target="PUBLIC_URL" Default="http://localhost:8080" Type="Variable" Display="always" Required="true" Description="The address people use to reach QuoteGIFr (Plex sign-in returns here). Use https:// behind your reverse proxy."/>
+  <Config Name="RENDER_RATE_PER_HOUR" Target="RENDER_RATE_PER_HOUR" Default="30" Type="Variable" Display="advanced" Required="false" Description="Clips per user per hour (admins exempt)."/>
+  <Config Name="REQUIRE_SERVER_ACCESS" Target="REQUIRE_SERVER_ACCESS" Default="true" Type="Variable" Display="advanced" Required="false" Description="Only Plex accounts with access to this Plex server may request access."/>
   <Config Name="MAX_CLIP_MS" Target="MAX_CLIP_MS" Default="10000" Type="Variable" Display="advanced" Required="false"/>
   <Config Name="RENDER_CONCURRENCY" Target="RENDER_CONCURRENCY" Default="1" Type="Variable" Display="advanced" Required="false"/>
   <Config Name="RENDER_CACHE_MAX_MB" Target="RENDER_CACHE_MAX_MB" Default="2048" Type="Variable" Display="advanced" Required="false"/>

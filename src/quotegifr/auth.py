@@ -1,0 +1,297 @@
+"""Plex sign-in, approval gate, admin page and per-user rate limits.
+
+Flow: /login -> POST /auth/start (create a plex.tv PIN) -> app.plex.tv -> /auth/callback
+(exchange the PIN for the user's token, check they can reach this server, record them).
+Only the Plex user id is kept in the signed session cookie; user tokens are discarded.
+"""
+
+from __future__ import annotations
+
+import collections
+import logging
+import sqlite3
+import threading
+import time
+import uuid
+from urllib.parse import quote
+
+import httpx
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from . import indexer
+from .config import Settings
+from .deps import get_db, get_settings
+from .plex import PlexClient
+from .plextv import PlexTV
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+
+class AuthRedirect(Exception):
+    """Raised by dependencies on HTML routes; turned into a 303 by an app exception handler."""
+
+    def __init__(self, url: str):
+        self.url = url
+
+
+# --- server identity (cached) ------------------------------------------------------
+
+class ServerInfo:
+    """machineIdentifier of our Plex server and the plex.tv id of its owner, fetched once."""
+
+    def __init__(self, settings: Settings, plextv: PlexTV):
+        self.settings, self.plextv = settings, plextv
+        self._machine_id: str | None = None
+        self._owner_id: int | None = None
+        self._lock = threading.Lock()
+
+    def machine_id(self) -> str:
+        with self._lock:
+            if self._machine_id is None:
+                plex = PlexClient(self.settings.plex_url, self.settings.plex_token.get_secret_value(), 15)
+                try:
+                    self._machine_id = plex.identity()["machineIdentifier"]
+                finally:
+                    plex.close()
+            return self._machine_id
+
+    def owner_id(self) -> int:
+        with self._lock:
+            if self._owner_id is None:
+                self._owner_id = self.plextv.user(self.settings.plex_token.get_secret_value())["id"]
+            return self._owner_id
+
+
+def client_id(conn: sqlite3.Connection) -> str:
+    """Stable X-Plex-Client-Identifier for this installation (shown to users in Plex's device list)."""
+    cid = indexer.get_kv(conn, "plex_client_id")
+    if not cid:
+        cid = f"quotegifr-{uuid.uuid4()}"
+        indexer.set_kv(conn, "plex_client_id", cid)
+    return cid
+
+
+# --- rate limiting -------------------------------------------------------------------
+
+class RateLimiter:
+    """Sliding-window limiter, in memory (single process)."""
+
+    def __init__(self):
+        self._hits: dict[tuple, collections.deque] = collections.defaultdict(collections.deque)
+        self._lock = threading.Lock()
+
+    def allow(self, key: tuple, limit: int, window_s: float) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits[key]
+            while q and now - q[0] > window_s:
+                q.popleft()
+            if len(q) >= limit:
+                return False
+            q.append(now)
+            return True
+
+
+def limit_interactive(request: Request, user: dict) -> None:
+    """Frame grabs and quick previews: cheap individually, but unbounded dragging adds up."""
+    s: Settings = request.app.state.settings
+    if user.get("is_admin"):
+        return
+    if not request.app.state.rate_limiter.allow(("interactive", user["plex_id"]), s.interactive_rate_per_min, 60):
+        raise HTTPException(429, "slow down a little: too many previews in the last minute")
+
+
+def check_render_quota(conn: sqlite3.Connection, settings: Settings, user: dict) -> None:
+    if user.get("is_admin") or user.get("plex_id") is None:
+        return
+    n = conn.execute(
+        "SELECT COUNT(*) FROM renders WHERE user_id = ? AND created_at > datetime('now', '-1 hour')",
+        (user["plex_id"],),
+    ).fetchone()[0]
+    if n >= settings.render_rate_per_hour:
+        raise HTTPException(429, f"you've made {n} clips in the last hour; the limit is {settings.render_rate_per_hour}")
+
+
+# --- dependencies ------------------------------------------------------------------------
+
+def _wants_json(request: Request) -> bool:
+    p = request.url.path
+    return p.startswith("/api/") or p.startswith("/p/")
+
+
+def require_user(request: Request, conn: sqlite3.Connection = Depends(get_db),
+                 settings: Settings = Depends(get_settings)) -> dict:
+    if settings.dev_auth_bypass:
+        user = {"plex_id": None, "username": "dev", "is_admin": True, "status": "approved", "pending": 0}
+        request.state.user = user
+        return user
+    uid = request.session.get("uid")
+    row = conn.execute("SELECT * FROM users WHERE plex_id = ?", (uid,)).fetchone() if uid else None
+    if row is None:
+        request.session.pop("uid", None)
+        if _wants_json(request):
+            raise HTTPException(401, "sign in required")
+        nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        raise AuthRedirect("/login?next=" + quote(nxt, safe=""))
+    if row["status"] != "approved":
+        if _wants_json(request):
+            raise HTTPException(403, "your account is not approved")
+        raise AuthRedirect("/pending")
+    user = dict(row)
+    user["pending"] = (conn.execute("SELECT COUNT(*) FROM users WHERE status = 'pending'").fetchone()[0]
+                       if row["is_admin"] else 0)
+    request.state.user = user
+    return user
+
+
+def require_admin(user: dict = Depends(require_user)) -> dict:
+    if not user.get("is_admin"):
+        raise HTTPException(403, "admins only")
+    return user
+
+
+def _safe_next(nxt: str | None) -> str:
+    if nxt and nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt:
+        return nxt
+    return "/"
+
+
+def _templates(request: Request):
+    return request.app.state.templates
+
+
+# --- sign-in routes ----------------------------------------------------------------------
+
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str | None = None, error: str | None = None,
+               settings: Settings = Depends(get_settings)):
+    if request.session.get("uid") and not error:
+        return RedirectResponse(_safe_next(next), 303)
+    configured = bool(settings.plex_url and settings.plex_token.get_secret_value())
+    return _templates(request).TemplateResponse(request, "login.html", {
+        "next": _safe_next(next), "error": error, "configured": configured,
+    })
+
+
+@router.post("/auth/start")
+def auth_start(request: Request, next: str = Form("/"), conn: sqlite3.Connection = Depends(get_db),
+               settings: Settings = Depends(get_settings)):
+    plextv: PlexTV = request.app.state.plextv_factory(client_id(conn))
+    try:
+        pin = plextv.create_pin()
+    except httpx.HTTPError as e:
+        log.warning("plex.tv PIN request failed: %s", e)
+        return RedirectResponse("/login?error=plex", 303)
+    request.session["pin"] = pin["id"]
+    request.session["next"] = _safe_next(next)
+    forward = settings.public_url.rstrip("/") + "/auth/callback"
+    return RedirectResponse(plextv.auth_url(pin["code"], forward), 303)
+
+
+@router.get("/auth/callback")
+def auth_callback(request: Request, conn: sqlite3.Connection = Depends(get_db),
+                  settings: Settings = Depends(get_settings)):
+    pin_id = request.session.pop("pin", None)
+    nxt = _safe_next(request.session.pop("next", None))
+    if not pin_id:
+        return RedirectResponse("/login", 303)
+    plextv: PlexTV = request.app.state.plextv_factory(client_id(conn))
+    try:
+        token = None
+        for _ in range(5):  # Plex may redirect a moment before the PIN is marked claimed
+            token = plextv.check_pin(pin_id)
+            if token:
+                break
+            time.sleep(1)
+        if not token:
+            return RedirectResponse("/login?error=incomplete", 303)
+        account = plextv.user(token)
+        server: ServerInfo = request.app.state.server_info
+        is_owner = account["id"] == server.owner_id()
+        if not is_owner and settings.require_server_access and not plextv.can_access_server(token, server.machine_id()):
+            log.info("sign-in refused for %s: no access to this Plex server", account["username"])
+            return RedirectResponse("/login?error=noaccess", 303)
+    except httpx.HTTPError as e:
+        log.warning("plex.tv sign-in failed: %s", e)
+        return RedirectResponse("/login?error=plex", 303)
+    # The user's token goes out of scope here; it is never stored.
+
+    with conn:
+        conn.execute(
+            "INSERT INTO users (plex_id, username, thumb, status, is_admin, last_login_at)"
+            " VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)"
+            " ON CONFLICT (plex_id) DO UPDATE SET username = excluded.username, thumb = excluded.thumb,"
+            " last_login_at = CURRENT_TIMESTAMP"
+            + (", status = 'approved', is_admin = 1" if is_owner else ""),
+            (account["id"], account["username"], account["thumb"],
+             "approved" if is_owner else "pending", 1 if is_owner else 0),
+        )
+    request.session.clear()
+    request.session["uid"] = account["id"]
+    status = conn.execute("SELECT status FROM users WHERE plex_id = ?", (account["id"],)).fetchone()[0]
+    log.info("signed in: %s (%s)", account["username"], status)
+    return RedirectResponse(nxt if status == "approved" else "/pending", 303)
+
+
+@router.get("/pending", response_class=HTMLResponse)
+def pending_page(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    uid = request.session.get("uid")
+    row = conn.execute("SELECT username, status FROM users WHERE plex_id = ?", (uid,)).fetchone() if uid else None
+    if row is None:
+        return RedirectResponse("/login", 303)
+    if row["status"] == "approved":
+        return RedirectResponse("/", 303)
+    return _templates(request).TemplateResponse(request, "pending.html", {"u": row})
+
+
+@router.post("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/login", 303)
+
+
+# --- admin -----------------------------------------------------------------------------------
+
+@router.get("/admin", response_class=HTMLResponse)
+def admin_page(request: Request, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    users = conn.execute(
+        "SELECT u.*, (SELECT COUNT(*) FROM renders r WHERE r.user_id = u.plex_id) AS renders"
+        " FROM users u ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,"
+        " u.username COLLATE NOCASE"
+    ).fetchall()
+    stats = indexer.library_stats(conn)
+    return _templates(request).TemplateResponse(request, "admin.html", {
+        "users": users, "me": admin, "stats": stats,
+        "owner_id": _owner_id_or_none(request),
+    })
+
+
+def _owner_id_or_none(request: Request) -> int | None:
+    try:
+        return request.app.state.server_info.owner_id()
+    except Exception:  # noqa: BLE001 - only used to protect the owner row in the UI
+        return None
+
+
+ACTIONS = {
+    "approve": "UPDATE users SET status = 'approved' WHERE plex_id = ?",
+    "deny": "UPDATE users SET status = 'denied', is_admin = 0 WHERE plex_id = ?",
+    "make_admin": "UPDATE users SET is_admin = 1 WHERE plex_id = ? AND status = 'approved'",
+    "drop_admin": "UPDATE users SET is_admin = 0 WHERE plex_id = ?",
+    "remove": "DELETE FROM users WHERE plex_id = ?",
+}
+
+
+@router.post("/admin/users/{plex_id}")
+def admin_action(request: Request, plex_id: int, action: str = Form(...), admin: dict = Depends(require_admin),
+                 conn: sqlite3.Connection = Depends(get_db)):
+    if action not in ACTIONS:
+        raise HTTPException(422, "unknown action")
+    if plex_id == admin.get("plex_id") or plex_id == _owner_id_or_none(request):
+        raise HTTPException(422, "you can't change your own account or the server owner's")
+    with conn:
+        conn.execute(ACTIONS[action], (plex_id,))
+    log.info("admin %s: %s user %s", admin.get("username"), action, plex_id)
+    return RedirectResponse("/admin", 303)

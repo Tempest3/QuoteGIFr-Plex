@@ -117,3 +117,22 @@ video.preview { max-width: 100%; border-radius: 6px; }
   .trim { grid-template-columns: 1fr 1fr; }
 }
 .frame img:not([src]) { visibility: hidden; }
+
+/* auth + admin */
+.user { margin-left: auto; display: flex; gap: 1rem; align-items: center; }
+.user form { margin: 0; }
+.user a { color: var(--muted); text-decoration: none; }
+.badge { background: var(--accent); color: #111; border-radius: 999px; padding: 0 .45rem; font-size: .75rem; font-weight: 700; }
+.card { background: #15181d; border: 1px solid #23272f; border-radius: 8px; padding: 1.25rem 1.5rem; }
+.card.narrow { max-width: 32rem; margin: 3rem auto; }
+.card h1 { margin-top: 0; }
+button.plex { background: #e5a00d; font-size: 1.05rem; padding: .7rem 1.4rem; }
+table.users { width: 100%; border-collapse: collapse; }
+.users th, .users td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid #23272f; vertical-align: middle; }
+.users th { color: var(--muted); font-weight: 500; font-size: .85rem; }
+.users .actions form { display: flex; gap: .4rem; flex-wrap: wrap; margin: 0; }
+.users .actions button { padding: .3rem .7rem; font-size: .85rem; }
+.users tr.status-pending td { background: #2a2414; }
+.users tr.status-denied td { opacity: .6; }
+.avatar { width: 24px; height: 24px; border-radius: 50%; vertical-align: middle; margin-right: .5rem; }
+.stats { color: var(--muted); }

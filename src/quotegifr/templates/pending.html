@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Waiting for approval · QuoteGIFr{% endblock %}
+{% block content %}
+<section class="card narrow">
+  {% if u.status == "denied" %}
+    <h1>No access</h1>
+    <p>Sorry, {{ u.username }}: the server owner hasn't granted you access to QuoteGIFr.</p>
+  {% else %}
+    <h1>Almost there</h1>
+    <p>Thanks, {{ u.username }}. Your request is waiting for the server owner to approve it. Check back later; this page will let you in once you're approved.</p>
+  {% endif %}
+  <form method="post" action="/logout"><button class="link" type="submit">Sign out</button></form>
+</section>
+{% endblock %}

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Admin · QuoteGIFr{% endblock %}
+{% block nav %}<nav class="nav"><a href="/">New search</a></nav>{% endblock %}
+{% block content %}
+<h1>Users</h1>
+<table class="users">
+  <thead><tr><th>User</th><th>Status</th><th>Clips</th><th>Last sign-in</th><th></th></tr></thead>
+  <tbody>
+  {% for u in users %}
+    {% set locked = u.plex_id == me.plex_id or u.plex_id == owner_id %}
+    <tr class="status-{{ u.status }}">
+      <td>{% if u.thumb %}<img class="avatar" src="{{ u.thumb }}" alt="" referrerpolicy="no-referrer">{% endif %}{{ u.username }}{% if u.is_admin %} <span class="badge">admin</span>{% endif %}</td>
+      <td>{{ u.status }}</td>
+      <td>{{ u.renders }}</td>
+      <td>{{ u.last_login_at or "—" }}</td>
+      <td class="actions">
+        {% if not locked %}
+        <form method="post" action="/admin/users/{{ u.plex_id }}">
+          {% if u.status != "approved" %}<button name="action" value="approve">Approve</button>{% endif %}
+          {% if u.status != "denied" %}<button name="action" value="deny" class="secondary">Deny</button>{% endif %}
+          {% if u.status == "approved" and not u.is_admin %}<button name="action" value="make_admin" class="secondary">Make admin</button>{% endif %}
+          {% if u.is_admin %}<button name="action" value="drop_admin" class="secondary">Remove admin</button>{% endif %}
+          <button name="action" value="remove" class="link" title="Forget this user; they can request access again">Remove</button>
+        </form>
+        {% else %}<span class="muted">{{ "you" if u.plex_id == me.plex_id else "owner" }}</span>{% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="muted">Nobody has signed in yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Library</h2>
+<ul class="stats">
+  <li>{{ "{:,}".format(stats.lines) }} subtitle lines indexed</li>
+  {% for r in stats.media %}<li>{{ r.n }} {{ r.kind }}{{ "s" if r.n != 1 }} · {{ r.sub_status }}{% if r.src != "-" %} ({{ r.src }}){% endif %}</li>{% endfor %}
+  {% if stats.last_sync %}<li>Last sync: {{ stats.last_sync.seen }} items in {{ "%.0f" | format(stats.last_sync.seconds) }} s</li>{% endif %}
+</ul>
+{% endblock %}

@@ -24,7 +24,8 @@ GPU=""
 "$ENGINE" rm -f qgf-dev >/dev/null 2>&1 || true
 # shellcheck disable=SC2086
 exec "$ENGINE" run --rm --name qgf-dev --network host --security-opt label=disable $GPU \
-  -e PUID=0 -e PGID=0 -e DEV_AUTH_BYPASS=true -e PATH_MAP="${PATH_MAP:-/data:/media}" \
+  -e PUID=0 -e PGID=0 -e DEV_AUTH_BYPASS="${DEV_AUTH_BYPASS:-false}" -e PATH_MAP="${PATH_MAP:-/data:/media}" \
+  -e PUBLIC_URL="${PUBLIC_URL:-http://127.0.0.1:$PORT}" \
   -e HWACCEL="${HWACCEL:-auto}" -e VAAPI_DEVICE="${VAAPI_DEVICE:-/dev/dri/renderD128}" \
   ${LIBVA_DRIVER_NAME:+-e LIBVA_DRIVER_NAME=$LIBVA_DRIVER_NAME} \
   -e SYNC_INTERVAL_MIN="${SYNC_INTERVAL_MIN:-30}" --env-file "${ENV_FILE:-.env}" \

@@ -14,32 +14,15 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from . import catalog, db, index, janitor, jobs, render
+from .auth import check_render_quota, limit_interactive, require_user
 from .config import Settings
+from .deps import get_db, get_settings
 
 router = APIRouter()
 PAGE = 50
 
 
 # --- dependencies ------------------------------------------------------------
-
-def get_settings(request: Request) -> Settings:
-    return request.app.state.settings
-
-
-def get_db(settings: Settings = Depends(get_settings)) -> Iterator[sqlite3.Connection]:
-    conn = db.connect(settings.db_path)
-    try:
-        yield conn
-    finally:
-        conn.close()
-
-
-def require_user(settings: Settings = Depends(get_settings)) -> dict:
-    """Placeholder until Plex login (milestone 6): only the LAN dev bypass is accepted."""
-    if settings.dev_auth_bypass:
-        return {"plex_id": None, "username": "dev"}
-    raise HTTPException(503, "Sign-in is not implemented yet. Set DEV_AUTH_BYPASS=true on a trusted LAN only.")
-
 
 def _templates(request: Request):
     return request.app.state.templates
@@ -165,6 +148,7 @@ async def api_frame(media_key: int, request: Request, t: int = Query(ge=0), w: i
     t = round(t / 10) * 10
     out = settings.thumbs_dir / str(media_key) / f"{t}_{w}.jpg"
     if not out.exists():
+        limit_interactive(request, user)
         def lookup():
             conn = db.connect(settings.db_path)
             try:
@@ -220,6 +204,7 @@ async def api_create_render(body: RenderIn, request: Request, user=Depends(requi
     def prepare() -> str:
         conn = db.connect(settings.db_path)
         try:
+            check_render_quota(conn, settings, user)
             recipe = jobs.build_recipe(conn, jobs.ClipRequest(**body.model_dump()), settings.max_clip_ms)
             return jobs.create_render(conn, recipe, user.get("plex_id"))
         finally:
@@ -237,6 +222,7 @@ async def api_create_render(body: RenderIn, request: Request, user=Depends(requi
 async def api_preview(body: RenderIn, request: Request, user=Depends(require_user)):
     """Small, fast MP4 of the current selection. Not stored as a render; cached by recipe hash."""
     settings: Settings = request.app.state.settings
+    limit_interactive(request, user)
     spec = body.model_copy(update={"fmt": "mp4", "width": 320, "fps": 12})
 
     def prepare():
