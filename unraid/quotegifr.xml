@@ -17,7 +17,7 @@
   <Config Name="Media (read-only)" Target="/media" Default="/mnt/user/media" Mode="ro" Type="Path" Display="always" Required="true" Description="The same share Plex reads.">/mnt/user/media</Config>
   <Config Name="PLEX_URL" Target="PLEX_URL" Default="http://plex:32400" Type="Variable" Display="always" Required="true"/>
   <Config Name="PLEX_TOKEN" Target="PLEX_TOKEN" Default="" Type="Variable" Display="always" Required="true" Mask="true" Description="Server owner's X-Plex-Token."/>
-  <Config Name="PATH_MAP" Target="PATH_MAP" Default="/data:/media" Type="Variable" Display="always" Required="false" Description="Plex path prefix : container path prefix. Comma-separate multiple."/>
+  <Config Name="PATH_MAP" Target="PATH_MAP" Default="/data:/media" Type="Variable" Display="always" Required="false" Description="Plex path prefix : container path prefix. Separate multiple with ;"/>
   <Config Name="PUBLIC_URL" Target="PUBLIC_URL" Default="http://localhost:8080" Type="Variable" Display="always" Required="true"/>
   <Config Name="MAX_CLIP_MS" Target="MAX_CLIP_MS" Default="10000" Type="Variable" Display="advanced" Required="false"/>
   <Config Name="RENDER_CONCURRENCY" Target="RENDER_CONCURRENCY" Default="1" Type="Variable" Display="advanced" Required="false"/>

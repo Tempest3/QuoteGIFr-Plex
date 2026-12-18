@@ -4,8 +4,8 @@ Search the subtitles of every movie and TV episode in your Plex library, pick a 
 (plus a few lines either side), and turn it into a short GIF, MP4 or WebP with burned-in captions.
 A self-hosted rewrite of the 2019 [QuoteGIFr](https://github.com/Acera-chan/QuoteGIFr) class project.
 
-> **Status:** early development. Milestone 1 (app skeleton, database, subtitle index,
-> ffmpeg renderer) is in place; Plex integration, the scrubber UI and Plex login are next.
+> **Status:** early development. Done: app skeleton, ffmpeg renderer (M1) and Plex library
+> sync + subtitle indexing (M2). Next: search UI, render flow, scrubber, Plex login.
 > Do not expose it to the internet until Plex login lands.
 
 ## How it works
@@ -33,17 +33,35 @@ A self-hosted rewrite of the 2019 [QuoteGIFr](https://github.com/Acera-chan/Quot
 |---|---|---|
 | `PLEX_URL` | | e.g. `http://plex:32400` |
 | `PLEX_TOKEN` | | Server owner's token |
-| `PATH_MAP` | | `plexprefix:containerprefix`, comma-separated, e.g. `/data:/media` |
+| `PATH_MAP` | | `plexprefix:containerprefix`, `;`-separated, e.g. `/data:/media` |
 | `PUBLIC_URL` | `http://localhost:8080` | External URL; `https://` enables secure cookies |
 | `SESSION_SECRET` | random, saved in `/config` | |
 | `MAX_CLIP_MS` | `10000` | |
 | `RENDER_CONCURRENCY` | `1` | Simultaneous ffmpeg renders |
 | `RENDER_CACHE_MAX_MB` / `RENDER_CACHE_TTL_HOURS` | `2048` / `48` | |
 | `THUMB_CACHE_MAX_MB` | `256` | |
-| `SUB_LANGS` | `en` | Preference order |
+| `SUB_LANGS` | `en` | Preference order (ISO 639-1 or 639-2) |
+| `SYNC_INTERVAL_MIN` | `30` | Plex library sync interval; `0` disables |
+| `INDEX_WINDOW` | `02:00-06:00` | When embedded subtitle tracks may be extracted (reads whole files) |
 | `PUID` / `PGID` | `99` / `100` | |
 
 An Unraid template is in [`unraid/quotegifr.xml`](unraid/quotegifr.xml).
+
+## Command line
+
+Inside the container (`docker exec -it quotegifr quotegifr ...`) or a dev venv:
+
+```bash
+quotegifr sync              # mirror Plex + index new/changed sidecar subtitles (also runs every SYNC_INTERVAL_MIN)
+quotegifr sync --full       # re-fetch metadata for every item
+quotegifr extract --key N   # extract an embedded subtitle track now (reads the whole file)
+quotegifr search '"this is the way"'
+quotegifr stats
+```
+
+Subtitle choice per item: languages in `SUB_LANGS` order; sidecar tracks (served by Plex, e.g. from
+Bazarr) before embedded; regular before SDH; forced/signs/commentary never. Image-based tracks
+(PGS/VobSub) and closed captions (EIA-608) are not indexed.
 
 ## Development
 

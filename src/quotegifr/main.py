@@ -16,12 +16,14 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import __version__, db, janitor
+from . import __version__, db, indexer, janitor
 from .config import Settings
 from .index import HL_CLOSE, HL_OPEN
+from .plex import PlexClient
 
 log = logging.getLogger("quotegifr")
 PKG = Path(__file__).parent
+EMBEDDED_BATCH = 10  # embedded extractions per sync pass (each reads a whole file)
 
 
 def highlight(snippet: str) -> Markup:
@@ -53,6 +55,36 @@ async def _janitor_loop(settings: Settings, conn) -> None:
         await asyncio.sleep(settings.janitor_interval_s)
 
 
+def _sync_once(settings: Settings) -> None:
+    """One background pass: Plex metadata sync, sidecar indexing, and (inside
+    INDEX_WINDOW) a bounded batch of embedded-subtitle extraction."""
+    conn = db.connect(settings.db_path)
+    plex = PlexClient(settings.plex_url, settings.plex_token.get_secret_value(), settings.plex_timeout_s)
+    try:
+        st = indexer.sync_library(conn, plex, settings)
+        ix = indexer.index_pending_plex(conn, plex, settings)
+        if st.fetched or ix.indexed or ix.failed:
+            log.info("sync: %d fetched, %d added, %d removed; indexed %d (%d failed) in %.0fs",
+                     st.fetched, st.added, st.removed, ix.indexed, ix.failed, st.seconds + ix.seconds)
+        if indexer.in_window(settings.index_window):
+            ex = indexer.extract_embedded(conn, settings, limit=EMBEDDED_BATCH)
+            if ex.indexed or ex.failed:
+                log.info("embedded subtitles: indexed %d, failed %d", ex.indexed, ex.failed)
+    finally:
+        plex.close()
+        conn.close()
+
+
+async def _sync_loop(settings: Settings) -> None:
+    await asyncio.sleep(5)
+    while True:
+        try:
+            await asyncio.to_thread(_sync_once, settings)
+        except Exception:
+            log.exception("library sync failed")
+        await asyncio.sleep(settings.sync_interval_min * 60)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
 
@@ -65,13 +97,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.dev_auth_bypass:
             log.warning("DEV_AUTH_BYPASS is on: anyone who can reach this server can use it")
         app.state.db = conn
-        task = asyncio.create_task(_janitor_loop(settings, conn))
+        tasks = [asyncio.create_task(_janitor_loop(settings, conn))]
+        if settings.plex_url and settings.plex_token.get_secret_value() and settings.sync_interval_min > 0:
+            tasks.append(asyncio.create_task(_sync_loop(settings)))
+        else:
+            log.warning("PLEX_URL/PLEX_TOKEN not set (or SYNC_INTERVAL_MIN=0): library sync disabled")
         try:
             yield
         finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
             conn.close()
 
     app = FastAPI(title="QuoteGIFr", version=__version__, lifespan=lifespan)
@@ -113,4 +151,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 def app() -> FastAPI:  # uvicorn --factory quotegifr.main:app
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     return create_app()

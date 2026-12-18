@@ -10,27 +10,35 @@ CREATE TABLE users (
 
 -- One row per playable item (movie or TV episode) known from Plex.
 CREATE TABLE media (
-    rating_key    INTEGER PRIMARY KEY,
-    kind          TEXT NOT NULL CHECK (kind IN ('movie', 'episode')),
-    library_id    INTEGER,
-    title         TEXT NOT NULL,
-    year          INTEGER,
-    show_key      INTEGER,
-    show_title    TEXT,
-    season        INTEGER,
-    episode       INTEGER,
-    file_path     TEXT,            -- as Plex reports it; mapped via PATH_MAP at use time
-    duration_ms   INTEGER,
-    file_mtime    INTEGER,
-    sub_source    TEXT,            -- sidecar | plex | embedded
-    sub_ref       TEXT,            -- path, stream key or stream index
-    sub_status    TEXT NOT NULL DEFAULT 'pending' CHECK (sub_status IN ('pending', 'indexed', 'none', 'error')),
-    sub_error     TEXT,
-    indexed_at    TEXT,
-    updated_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    rating_key       INTEGER PRIMARY KEY,
+    kind             TEXT NOT NULL CHECK (kind IN ('movie', 'episode')),
+    library_id       INTEGER,
+    title            TEXT NOT NULL,
+    year             INTEGER,
+    show_key         INTEGER,
+    show_title       TEXT,
+    season           INTEGER,
+    episode          INTEGER,
+    file_path        TEXT,            -- as Plex reports it; mapped via PATH_MAP at use time
+    file_size        INTEGER,
+    duration_ms      INTEGER,
+    playable         INTEGER NOT NULL DEFAULT 1,
+    plex_updated_at  INTEGER,
+    sub_source       TEXT CHECK (sub_source IN ('plex', 'embedded')),
+    sub_stream_id    INTEGER,         -- Plex stream id of the chosen track
+    sub_stream_index INTEGER,         -- container stream index, for embedded extraction
+    sub_codec        TEXT,
+    sub_lang         TEXT,
+    sub_hi           INTEGER,
+    sub_status       TEXT NOT NULL DEFAULT 'pending'
+                     CHECK (sub_status IN ('pending', 'indexed', 'none', 'error')),
+    sub_error        TEXT,
+    indexed_at       TEXT,
+    updated_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX media_show ON media (show_key, season, episode);
-CREATE INDEX media_status ON media (sub_status);
+CREATE INDEX media_status ON media (sub_status, sub_source);
+CREATE INDEX media_library ON media (library_id);
 
 CREATE TABLE sub_lines (
     id         INTEGER PRIMARY KEY,
@@ -76,3 +84,8 @@ CREATE TABLE renders (
     finished_at     TEXT
 );
 CREATE INDEX renders_user ON renders (user_id, created_at);
+
+CREATE TABLE kv (
+    key    TEXT PRIMARY KEY,
+    value  TEXT
+);

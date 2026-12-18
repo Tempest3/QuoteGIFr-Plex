@@ -22,7 +22,7 @@ class PathMap:
     @classmethod
     def parse(cls, spec: str) -> "PathMap":
         rules = []
-        for part in spec.split(","):
+        for part in spec.split(";"):
             part = part.strip()
             if not part:
                 continue

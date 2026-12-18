@@ -37,3 +37,8 @@ def test_clip_ass_shifts_and_clips_times():
     assert "0:00:00.00,0:00:01.00" in events[0]
     assert "0:00:02.00,0:00:04.00" in events[1]
     assert "PlayResX: 480" in ass
+
+
+def test_multiline_sdh_cue_is_removed():
+    assert subs.clean_text("[ Bongo Drums,\nBullet Ricochets ]") == ""
+    assert subs.clean_text("(GASPS\nLOUDLY) What?") == "What?"

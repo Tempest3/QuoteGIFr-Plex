@@ -31,11 +31,11 @@ def replace_lines(conn: sqlite3.Connection, media_key: int, lines: Iterable[Line
     return cur.rowcount
 
 
-def to_fts_query(user_query: str) -> str | None:
+def to_fts_query(user_query: str, prefix: bool = False) -> str | None:
     """Turn free text into a safe FTS5 query.
 
-    "quoted parts" become phrases; other words are ANDed, and the last bare
-    word gets a prefix match so results appear while typing.
+    "quoted parts" become phrases; other words are ANDed. With prefix=True
+    (search-as-you-type) the last bare word also matches as a prefix.
     """
     phrases = [p.strip() for p in _PHRASE.findall(user_query) if p.strip()]
     rest = _PHRASE.sub(" ", user_query)
@@ -44,7 +44,7 @@ def to_fts_query(user_query: str) -> str | None:
     terms = [_quote(p) for p in phrases]
     for i, w in enumerate(words):
         term = _quote(w)
-        if i == len(words) - 1 and len(w) >= 2:
+        if prefix and i == len(words) - 1 and len(w) >= 3:
             term += "*"
         terms.append(term)
     return " ".join(terms) or None
@@ -86,8 +86,9 @@ def search(
     library_id: int | None = None,
     limit: int = 50,
     offset: int = 0,
+    prefix: bool = False,
 ) -> list[Hit]:
-    fts = to_fts_query(query)
+    fts = to_fts_query(query, prefix=prefix)
     if not fts:
         return []
     where = ["sub_fts MATCH ?"]

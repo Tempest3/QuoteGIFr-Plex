@@ -27,10 +27,11 @@ class Line:
 
 def clean_text(text: str, strip_sdh: bool = True) -> str:
     text = _HTML.sub("", text)
+    if strip_sdh:
+        text = _SDH_BRACKETS.sub("", text)  # cues may span lines: "[ Bongo Drums,\n Ricochets ]"
     out = []
     for row in text.split("\n"):
         if strip_sdh:
-            row = _SDH_BRACKETS.sub("", row)
             row = _SPEAKER.sub("", row)
             row = _MUSIC.sub("", row)
         row = _SPACES.sub(" ", row).strip()
@@ -61,7 +62,10 @@ def parse(data: str, fmt: str | None = None, strip_sdh: bool = True) -> list[Lin
 
 
 def read_text(path: Path | str) -> str:
-    raw = Path(path).read_bytes()
+    return decode(Path(path).read_bytes())
+
+
+def decode(raw: bytes) -> str:
     for enc in ENCODINGS:
         try:
             return raw.decode(enc)

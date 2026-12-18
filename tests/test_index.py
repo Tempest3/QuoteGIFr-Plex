@@ -11,8 +11,9 @@ def _seed(conn):
 
 
 def test_to_fts_query_is_safe():
-    assert index.to_fts_query('"i\'ll be" back') == '"i\'ll be" "back"*'
-    assert index.to_fts_query("NEAR( OR *") == '"NEAR" "OR"*'
+    assert index.to_fts_query('"i\'ll be" back', prefix=True) == '"i\'ll be" "back"*'
+    assert index.to_fts_query('"i\'ll be" back') == '"i\'ll be" "back"'
+    assert index.to_fts_query("NEAR( OR *") == '"NEAR" "OR"'
     assert index.to_fts_query('   "" ') is None
 
 
@@ -30,7 +31,8 @@ def test_search_phrase_and_labels(conn):
 
 def test_search_filters_and_prefix(conn):
     _seed(conn)
-    assert [h.media_key for h in index.search(conn, "vis", media_key=1)] == [1]
+    assert [h.media_key for h in index.search(conn, "vis", media_key=1, prefix=True)] == [1]
+    assert index.search(conn, "vis", media_key=1) == []
     assert index.search(conn, "back", show_key=10)[0].media_key == 2
 
 

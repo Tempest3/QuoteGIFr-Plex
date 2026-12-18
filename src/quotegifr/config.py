@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     # Plex
     plex_url: str = ""
     plex_token: SecretStr = SecretStr("")
-    # "plexprefix:containerprefix", comma-separated, e.g. "/data:/media"
+    # "plexprefix:containerprefix", semicolon-separated, e.g. "/data:/media"
     path_map: str = ""
 
     # Web
@@ -46,8 +46,10 @@ class Settings(BaseSettings):
     janitor_interval_s: int = 600
 
     # Subtitles
-    sub_langs: str = "en"  # preference order, comma-separated ISO 639-1
-    index_window: str = "02:00-06:00"  # when full-library embedded-sub extraction may run
+    sub_langs: str = "en"  # preference order, comma-separated ISO 639-1 or 639-2 codes
+    index_window: str = "02:00-06:00"  # when bulk embedded-sub extraction may run (local time)
+    sync_interval_min: int = Field(30, ge=0)  # 0 disables the background Plex sync
+    plex_timeout_s: int = 60
 
     @property
     def db_path(self) -> Path:

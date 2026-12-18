@@ -1,0 +1,288 @@
+"""Library sync (Plex -> media table) and subtitle indexing (-> sub_lines/FTS)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import sqlite3
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, time as dtime
+from pathlib import Path
+from typing import Callable
+
+from . import index, subs
+from .config import Settings
+from .pathmap import UnmappedPathError
+from .plex import EXTRACT_FORMAT, Item, PlexClient, choose_subtitle, describe_unusable
+
+log = logging.getLogger(__name__)
+Progress = Callable[[str], None]
+
+
+@dataclass
+class SyncStats:
+    seen: int = 0
+    fetched: int = 0
+    added: int = 0
+    changed: int = 0
+    removed: int = 0
+    no_subs: int = 0
+    seconds: float = 0.0
+
+
+@dataclass
+class IndexStats:
+    indexed: int = 0
+    failed: int = 0
+    lines: int = 0
+    seconds: float = 0.0
+    errors: list[str] = field(default_factory=list)
+
+
+# --- sync --------------------------------------------------------------------
+
+def sync_library(
+    conn: sqlite3.Connection, plex: PlexClient, settings: Settings,
+    full: bool = False, sections: list[int] | None = None, progress: Progress | None = None,
+) -> SyncStats:
+    """Mirror Plex movies/episodes into `media`, choosing a subtitle track for each.
+
+    Without `full`, only items whose Plex `updatedAt` changed are re-fetched.
+    """
+    t0 = time.monotonic()
+    st = SyncStats()
+    langs = settings.sub_lang_list
+    known = {r["rating_key"]: r["plex_updated_at"] for r in conn.execute("SELECT rating_key, plex_updated_at FROM media")}
+
+    for sec in plex.sections():
+        sid = int(sec["key"])
+        if sections and sid not in sections:
+            continue
+        seen_here: set[int] = set()
+        todo: list[int] = []
+        for md in plex.list_items(sid, sec["type"]):
+            key = int(md["ratingKey"])
+            seen_here.add(key)
+            if full or key not in known or known[key] != _int(md.get("updatedAt")):
+                todo.append(key)
+        st.seen += len(seen_here)
+        if progress:
+            progress(f"{sec['title']}: {len(seen_here)} items, {len(todo)} to fetch")
+
+        for i in range(0, len(todo), 100):
+            batch = plex.metadata(todo[i:i + 100])
+            with conn:
+                for md in batch:
+                    item = Item.from_metadata(md, sid)
+                    if item.kind not in ("movie", "episode"):
+                        continue
+                    res = _upsert(conn, item, langs, existed=item.rating_key in known)
+                    st.fetched += 1
+                    st.added += res == "added"
+                    st.changed += res == "changed"
+                    st.no_subs += res == "none"
+            if progress and (i // 100) % 10 == 9:
+                progress(f"  {sec['title']}: {min(i + 100, len(todo))}/{len(todo)}")
+
+        stale = [(r[0],) for r in conn.execute("SELECT rating_key FROM media WHERE library_id = ?", (sid,))
+                 if r[0] not in seen_here]
+        if not seen_here and len(stale) > 25:
+            # An empty listing for a populated library is more likely an unmounted
+            # disk than a real wipe; keep the index rather than dropping it.
+            log.warning("section %s returned no items; not removing %d indexed items", sec["title"], len(stale))
+            continue
+        with conn:
+            conn.executemany("DELETE FROM media WHERE rating_key = ?", stale)
+        st.removed += len(stale)
+
+    st.seconds = time.monotonic() - t0
+    set_kv(conn, "last_sync", {"at": int(time.time()), "full": full, **asdict(st)})
+    return st
+
+
+def _upsert(conn: sqlite3.Connection, item: Item, langs: list[str], existed: bool) -> str:
+    choice = choose_subtitle(item.streams, langs)
+    prev = conn.execute(
+        "SELECT sub_stream_id, sub_status FROM media WHERE rating_key = ?", (item.rating_key,)
+    ).fetchone()
+    playable = 1 if item.file_path and (item.file_size or 0) > 0 else 0
+    cols = dict(
+        kind=item.kind, library_id=item.library_id, title=item.title, year=item.year,
+        show_key=item.show_key, show_title=item.show_title, season=item.season, episode=item.episode,
+        file_path=item.file_path, file_size=item.file_size, duration_ms=item.duration_ms,
+        playable=playable, plex_updated_at=item.updated_at,
+    )
+    if choice is None:
+        cols.update(sub_source=None, sub_stream_id=None, sub_stream_index=None, sub_codec=None,
+                    sub_lang=None, sub_hi=None, sub_status="none", sub_error=describe_unusable(item.streams))
+        outcome = "none"
+    else:
+        cols.update(sub_source=choice.source, sub_stream_id=choice.stream_id,
+                    sub_stream_index=choice.stream_index, sub_codec=choice.codec,
+                    sub_lang=choice.lang, sub_hi=int(choice.hearing_impaired))
+        same_track = prev is not None and prev["sub_stream_id"] == choice.stream_id
+        if same_track and prev["sub_status"] == "indexed":
+            outcome = "unchanged"
+        else:
+            cols.update(sub_status="pending", sub_error=None)
+            outcome = "changed" if existed else "added"
+    if outcome == "none" and prev is not None:
+        conn.execute("DELETE FROM sub_lines WHERE media_key = ?", (item.rating_key,))
+
+    names = ", ".join(cols)
+    marks = ", ".join("?" for _ in cols)
+    updates = ", ".join(f"{c} = excluded.{c}" for c in cols)
+    conn.execute(
+        f"INSERT INTO media (rating_key, {names}) VALUES (?, {marks}) "
+        f"ON CONFLICT (rating_key) DO UPDATE SET {updates}, updated_at = CURRENT_TIMESTAMP",
+        (item.rating_key, *cols.values()),
+    )
+    return outcome
+
+
+# --- indexing ----------------------------------------------------------------
+
+def index_pending_plex(
+    conn: sqlite3.Connection, plex: PlexClient, settings: Settings,
+    limit: int | None = None, workers: int = 4, progress: Progress | None = None,
+) -> IndexStats:
+    """Download sidecar subtitles through Plex and index them. No disk reads on the server's array."""
+    t0 = time.monotonic()
+    st = IndexStats()
+    rows = conn.execute(
+        "SELECT rating_key, sub_stream_id, sub_codec FROM media"
+        " WHERE sub_status = 'pending' AND sub_source = 'plex' ORDER BY rating_key"
+        + (" LIMIT ?" if limit else ""), (limit,) if limit else (),
+    ).fetchall()
+
+    def fetch(row):
+        try:
+            data = plex.download_stream(row["sub_stream_id"])
+            text = subs.decode(data)
+            fmt = {"ass": "ass", "ssa": "ssa", "webvtt": "vtt", "vtt": "vtt"}.get(row["sub_codec"], None)
+            return row, subs.parse(text, fmt=fmt), None
+        except Exception as e:  # noqa: BLE001 - recorded per item
+            return row, None, f"{type(e).__name__}: {e}"[:300]
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for n, (row, lines, err) in enumerate(pool.map(fetch, rows), 1):
+            _store(conn, row["rating_key"], lines, err, st)
+            if progress and n % 500 == 0:
+                progress(f"  indexed {n}/{len(rows)}")
+    st.seconds = time.monotonic() - t0
+    return st
+
+
+def in_window(window: str, now: datetime | None = None) -> bool:
+    """True if now (local time) is inside 'HH:MM-HH:MM' (may wrap midnight). Empty = always."""
+    if not window.strip():
+        return True
+    a, b = (dtime.fromisoformat(x.strip()) for x in window.split("-"))
+    t = (now or datetime.now()).time()
+    return a <= t < b if a <= b else (t >= a or t < b)
+
+
+def extract_embedded(
+    conn: sqlite3.Connection, settings: Settings, limit: int | None = None,
+    rating_keys: list[int] | None = None, progress: Progress | None = None,
+) -> IndexStats:
+    """Extract embedded text subtitle tracks with ffmpeg and index them.
+
+    Reads the whole media file (subtitles are interleaved), so run it in the
+    index window or for single titles on demand. Results are cached in /config/subs.
+    """
+    t0 = time.monotonic()
+    st = IndexStats()
+    sql = ("SELECT rating_key, file_path, sub_stream_id, sub_stream_index, sub_codec, plex_updated_at"
+           " FROM media WHERE sub_status = 'pending' AND sub_source = 'embedded' AND playable = 1")
+    args: list = []
+    if rating_keys:
+        sql += f" AND rating_key IN ({','.join('?' for _ in rating_keys)})"
+        args += rating_keys
+    sql += " ORDER BY rating_key" + (" LIMIT ?" if limit else "")
+    if limit:
+        args.append(limit)
+    for row in conn.execute(sql, args).fetchall():
+        fmt = EXTRACT_FORMAT.get(row["sub_codec"], "srt")
+        cache = settings.subs_dir / f"{row['rating_key']}-{row['sub_stream_id']}-{row['plex_updated_at']}.{fmt}"
+        try:
+            if not cache.exists():
+                src = settings.paths.to_local(row["file_path"])
+                if not os.path.exists(src):
+                    raise FileNotFoundError(src)
+                _ffmpeg_extract(Path(src), row["sub_stream_index"], fmt, cache)
+            lines = subs.load(cache)
+            err = None
+        except (UnmappedPathError, FileNotFoundError, subprocess.SubprocessError, OSError, ValueError) as e:
+            lines, err = None, f"{type(e).__name__}: {e}"[:300]
+        _store(conn, row["rating_key"], lines, err, st)
+        if progress:
+            progress(f"  extracted {row['rating_key']}: {'ok' if err is None else err}")
+    st.seconds = time.monotonic() - t0
+    return st
+
+
+def _ffmpeg_extract(src: Path, stream_index: int | None, fmt: str, out: Path) -> None:
+    if stream_index is None:
+        raise ValueError("Plex did not report a stream index")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(out.suffix + ".part")
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+           "-i", str(src), "-map", f"0:{stream_index}", "-f", fmt, str(tmp)]
+    if shutil.which("nice"):
+        cmd = ["nice", "-n", "15", *cmd]
+    if shutil.which("ionice"):
+        cmd = ["ionice", "-c", "3", *cmd]
+    subprocess.run(cmd, check=True, capture_output=True, timeout=3600)
+    tmp.replace(out)
+
+
+def _store(conn: sqlite3.Connection, key: int, lines: list[subs.Line] | None, err: str | None, st: IndexStats) -> None:
+    if err is None and not lines:
+        err = "subtitle track parsed to zero lines"
+    if err is None:
+        st.lines += index.replace_lines(conn, key, lines)
+        st.indexed += 1
+    else:
+        with conn:
+            conn.execute("UPDATE media SET sub_status = 'error', sub_error = ? WHERE rating_key = ?", (err, key))
+        st.failed += 1
+        if len(st.errors) < 20:
+            st.errors.append(f"{key}: {err}")
+
+
+# --- misc --------------------------------------------------------------------
+
+def set_kv(conn: sqlite3.Connection, key: str, value) -> None:
+    with conn:
+        conn.execute("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                     (key, json.dumps(value)))
+
+
+def get_kv(conn: sqlite3.Connection, key: str, default=None):
+    row = conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+    return json.loads(row[0]) if row else default
+
+
+def library_stats(conn: sqlite3.Connection) -> dict:
+    rows = conn.execute(
+        "SELECT kind, sub_status, COALESCE(sub_source, '-') AS src, COUNT(*) AS n FROM media GROUP BY 1, 2, 3"
+    ).fetchall()
+    return {
+        "media": [dict(r) for r in rows],
+        "lines": conn.execute("SELECT COUNT(*) FROM sub_lines").fetchone()[0],
+        "unplayable": conn.execute("SELECT COUNT(*) FROM media WHERE playable = 0").fetchone()[0],
+        "last_sync": get_kv(conn, "last_sync"),
+    }
+
+
+def _int(v) -> int | None:
+    try:
+        return int(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
