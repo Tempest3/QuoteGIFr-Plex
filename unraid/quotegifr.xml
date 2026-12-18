@@ -1,12 +1,12 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>QuoteGIFr</Name>
-  <Repository>ghcr.io/acera-chan/quotegifr-plex:latest</Repository>
-  <Registry>https://github.com/Acera-chan/QuoteGIFr-Plex/pkgs/container/quotegifr-plex</Registry>
+  <Repository>ghcr.io/tempest3/quotegifr-plex:latest</Repository>
+  <Registry>https://github.com/Tempest3/QuoteGIFr-Plex/pkgs/container/quotegifr-plex</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Project>https://github.com/Acera-chan/QuoteGIFr-Plex</Project>
+  <Project>https://github.com/Tempest3/QuoteGIFr-Plex</Project>
   <Overview>Search the subtitles of your Plex library and turn quotes into short GIFs.</Overview>
   <Category>MediaApp:Video Tools:</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
