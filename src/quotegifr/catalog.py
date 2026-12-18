@@ -64,7 +64,7 @@ def seasons(conn: sqlite3.Connection, show_key: int) -> list[dict]:
 
 def episodes(conn: sqlite3.Connection, show_key: int, season: int) -> list[dict]:
     rows = conn.execute(
-        "SELECT rating_key AS key, episode, title, (sub_status = 'indexed') AS searchable"
+        "SELECT rating_key AS key, episode, title, (sub_status = 'indexed') AS searchable, playable"
         " FROM media WHERE show_key = ? AND season = ? ORDER BY episode",
         (show_key, season),
     ).fetchall()
@@ -103,3 +103,48 @@ def describe_scope(conn: sqlite3.Connection, scope: Scope) -> dict | None:
             parts.append(f"E{e['episode'] or 0:02d} — {e['title']}")
         return {"kind": "show", "parts": parts, "searchable": True, "sub_status": None}
     return None
+
+
+# --- browse grids ---------------------------------------------------------------
+
+# Sort like Plex does: ignore a leading "The", "A" or "An".
+_SORT = """lower(CASE WHEN {c} LIKE 'The %' THEN substr({c}, 5)
+                      WHEN {c} LIKE 'An %' THEN substr({c}, 4)
+                      WHEN {c} LIKE 'A %' THEN substr({c}, 3) ELSE {c} END)"""
+
+
+def movies_grid(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute(
+        "SELECT rating_key AS key, title, year, sub_status = 'indexed' AS searchable, playable"
+        f" FROM media WHERE kind = 'movie' ORDER BY {_SORT.format(c='title')}, year"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def shows_grid(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute(
+        "SELECT show_key AS key, show_title AS title, COUNT(*) AS episodes,"
+        " COUNT(DISTINCT season) AS seasons, SUM(sub_status = 'indexed') > 0 AS searchable"
+        " FROM media WHERE kind = 'episode' GROUP BY show_key"
+        f" ORDER BY {_SORT.format(c='show_title')}"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def season_grid(conn: sqlite3.Connection, show_key: int) -> list[dict]:
+    rows = conn.execute(
+        "SELECT season, MAX(season_key) AS key, COUNT(*) AS episodes, SUM(sub_status = 'indexed') AS searchable"
+        " FROM media WHERE show_key = ? GROUP BY season ORDER BY season",
+        (show_key,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def artwork_key_known(conn: sqlite3.Connection, key: int) -> bool:
+    """Only proxy artwork for items we know: a movie/episode, a show or a season."""
+    return conn.execute(
+        "SELECT EXISTS(SELECT 1 FROM media WHERE rating_key = ?1)"
+        " OR EXISTS(SELECT 1 FROM media WHERE show_key = ?1)"
+        " OR EXISTS(SELECT 1 FROM media WHERE season_key = ?1)",
+        (key,),
+    ).fetchone()[0] == 1

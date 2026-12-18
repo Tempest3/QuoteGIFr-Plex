@@ -136,3 +136,31 @@ table.users { width: 100%; border-collapse: collapse; }
 .users tr.status-denied td { opacity: .6; }
 .avatar { width: 24px; height: 24px; border-radius: 50%; vertical-align: middle; margin-right: .5rem; }
 .stats { color: var(--muted); }
+
+/* browse */
+.browse { margin-top: 2rem; }
+.browse-bar { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem; }
+.tabs { display: flex; gap: .25rem; }
+.tabs a { padding: .4rem .9rem; border-radius: 6px; color: var(--muted); text-decoration: none; }
+.tabs a[aria-current] { background: #23272f; color: var(--fg); }
+.grid-filter { flex: 1; min-width: 12rem; max-width: 22rem; }
+.grid { list-style: none; padding: 0; margin: 0; display: grid; gap: 1.1rem .9rem; }
+.grid.posters { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.grid.stills { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.grid a { display: flex; flex-direction: column; gap: .3rem; color: var(--fg); text-decoration: none; }
+.grid img, .grid .noart { width: 100%; height: auto; border-radius: 6px; background: #1d2027; display: block; object-fit: cover; }
+.grid.posters img, .grid .noart { aspect-ratio: 2 / 3; }
+.grid.stills img { aspect-ratio: 16 / 9; }
+.grid a:hover img, .grid a:focus-visible img { outline: 2px solid var(--accent); outline-offset: 2px; }
+.grid .cap { font-size: .9rem; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.grid .sub { font-size: .78rem; color: var(--muted); }
+.grid .epno { color: var(--accent); font-weight: 700; margin-right: .2rem; }
+.grid li.no-subs img { filter: grayscale(1) brightness(.6); }
+.transcript-head { display: flex; gap: 1.2rem; align-items: flex-start; margin-bottom: 1rem; }
+.transcript-head img.poster { width: 110px; border-radius: 6px; }
+.transcript-head img.still { width: 240px; border-radius: 6px; }
+.transcript-head h2 { margin: 0 0 .3rem; }
+.transcript { list-style: none; padding: 0; margin: 0; }
+.transcript a { display: grid; grid-template-columns: 5.5rem 1fr; padding: .35rem .6rem; border-radius: 4px; color: var(--fg); text-decoration: none; white-space: pre-line; }
+.transcript a:hover { background: #1d2027; }
+.transcript a[aria-disabled] { pointer-events: none; opacity: .5; }

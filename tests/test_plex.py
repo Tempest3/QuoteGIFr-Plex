@@ -43,8 +43,8 @@ def test_lang_matches_variants():
 
 def test_item_from_episode_metadata():
     md = {"ratingKey": "5598", "type": "episode", "title": "Part One", "grandparentRatingKey": "5500",
-          "grandparentTitle": "Ahsoka", "parentIndex": 1, "index": 1, "duration": 3283584, "updatedAt": 99,
+          "grandparentTitle": "Ahsoka", "parentRatingKey": "5510", "parentIndex": 1, "index": 1, "duration": 3283584, "updatedAt": 99,
           "Media": [{"Part": [{"file": "/data/tv/a.mkv", "size": 5, "Stream": [st(1)]}]}]}
     it = Item.from_metadata(md, 2)
-    assert (it.rating_key, it.show_title, it.season, it.episode, it.file_path, it.library_id) == \
-        (5598, "Ahsoka", 1, 1, "/data/tv/a.mkv", 2)
+    assert (it.rating_key, it.show_title, it.season_key, it.season, it.episode, it.file_path, it.library_id) == \
+        (5598, "Ahsoka", 5510, 1, 1, "/data/tv/a.mkv", 2)

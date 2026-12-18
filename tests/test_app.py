@@ -198,3 +198,28 @@ def test_clip_page_end_param_and_nav(tmp_path):
         assert (init["start_idx"], init["end_idx"]) == (0, 2)
         assert 'data-role="back-to-results"' in html and ">New search<" in html
         assert client.get("/clip/1/77").status_code == 404
+
+
+def test_browse_grids_and_transcript(tmp_path):
+    """Nothing searched: movie/show grids, season and episode grids, and an episode transcript."""
+    app, s = _app(tmp_path, dev_auth_bypass=True)
+    _seed(s)
+    c = db.connect(s.db_path)
+    with c:
+        c.execute("UPDATE media SET season_key = 200 + season WHERE kind = 'episode'")
+    with TestClient(app) as client:
+        movies = client.get("/").text
+        assert 'href="/?movie=1#browse"' in movies and "/art/1/poster.jpg" in movies
+        assert 'href="/?show=100#browse"' in client.get("/?tab=shows").text
+        seasons = client.get("/?show=100").text
+        assert "/art/201/poster.jpg" in seasons and "/art/205/poster.jpg" in seasons
+        assert 'href="/?show=100&season=5#browse"' in seasons.replace("&amp;", "&")
+        eps = client.get("/?show=100&season=5").text
+        assert "/art/12/still.jpg" in eps and "/art/10/still.jpg" not in eps
+        tr = client.get("/?show=100&season=5&episode=12").text
+        assert 'class="transcript"' in tr and 'href="/clip/12/0"' in tr and "Teal&#39;c in episode 12" in tr
+        assert 'class="transcript"' in client.get("/?movie=1").text
+        assert 'data-role="grid"' not in client.get("/?q=indeed").text  # searching hides browse
+        # the artwork proxy refuses unknown keys and sizes without contacting Plex
+        assert client.get("/art/999999/poster.jpg").status_code == 404
+        assert client.get("/art/12/huge.jpg").status_code == 404

@@ -94,6 +94,7 @@ class Item:
     year: int | None
     show_key: int | None
     show_title: str | None
+    season_key: int | None
     season: int | None
     episode: int | None
     file_path: str | None
@@ -115,6 +116,7 @@ class Item:
             year=_int(md.get("year")),
             show_key=_int(md.get("grandparentRatingKey")) if kind == "episode" else None,
             show_title=md.get("grandparentTitle") if kind == "episode" else None,
+            season_key=_int(md.get("parentRatingKey")) if kind == "episode" else None,
             season=_int(md.get("parentIndex")) if kind == "episode" else None,
             episode=_int(md.get("index")) if kind == "episode" else None,
             file_path=part.get("file"),
@@ -180,6 +182,15 @@ class PlexClient:
         if not rating_keys:
             return []
         return self._get("/library/metadata/" + ",".join(str(k) for k in rating_keys)).get("Metadata", [])
+
+    def photo(self, rating_key: int, width: int, height: int) -> bytes:
+        """The item's artwork (poster / season poster / episode still), resized by Plex."""
+        r = self._http.get("/photo/:/transcode", headers={"Accept": "image/*"}, params={
+            "width": width, "height": height, "minSize": 1, "upscale": 1,
+            "url": f"/library/metadata/{int(rating_key)}/thumb",
+        })
+        r.raise_for_status()
+        return r.content
 
     def download_stream(self, stream_id: int) -> bytes:
         r = self._http.get(f"/library/streams/{stream_id}", headers={"Accept": "*/*"})

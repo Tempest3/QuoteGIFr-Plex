@@ -1,0 +1,78 @@
+{# Browse grids under the search box: shown when nothing has been searched. #}
+{% set b = browse %}
+<section class="browse" id="browse">
+{% if b.kind in ("movies", "shows") %}
+  <div class="browse-bar">
+    <nav class="tabs">
+      <a href="/?tab=movies#browse" {% if b.kind == "movies" %}aria-current="page"{% endif %}>Movies</a>
+      <a href="/?tab=shows#browse" {% if b.kind == "shows" %}aria-current="page"{% endif %}>TV shows</a>
+    </nav>
+    <input type="search" class="grid-filter" data-role="grid-filter" placeholder="Filter {{ b.entries | length }} {{ 'movies' if b.kind == 'movies' else 'shows' }}…" aria-label="Filter titles">
+  </div>
+  <ul class="grid posters" data-role="grid">
+    {% for it in b.entries %}
+    <li data-title="{{ it.title | lower }}" class="{{ '' if it.searchable else 'no-subs' }}">
+      <a href="/?{{ 'movie' if b.kind == 'movies' else 'show' }}={{ it.key }}#browse">
+        <img src="/art/{{ it.key }}/poster.jpg" alt="" loading="{{ 'eager' if loop.index <= 18 else 'lazy' }}" decoding="async" width="200" height="300">
+        <span class="cap">{{ it.title }}</span>
+        <span class="sub">{% if b.kind == "movies" %}{{ it.year or "" }}{% else %}{{ it.seasons }} season{{ "s" if it.seasons != 1 }}{% endif %}{% if not it.searchable %} · no subtitles{% endif %}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="muted" data-role="grid-empty" hidden>Nothing matches.</p>
+
+{% elif b.kind == "seasons" %}
+  <h2>Seasons</h2>
+  <ul class="grid posters">
+    {% for it in b.entries %}
+    <li class="{{ '' if it.searchable else 'no-subs' }}">
+      <a href="/?show={{ scope.show }}&season={{ it.season }}#browse">
+        {% if it.key %}<img src="/art/{{ it.key }}/poster.jpg" alt="" loading="{{ 'eager' if loop.index <= 18 else 'lazy' }}" decoding="async" width="200" height="300">{% else %}<span class="noart"></span>{% endif %}
+        <span class="cap">{{ "Specials" if it.season == 0 else "Season " ~ it.season }}</span>
+        <span class="sub">{{ it.episodes }} episode{{ "s" if it.episodes != 1 }}{% if it.searchable < it.episodes %} · {{ it.episodes - it.searchable }} without subtitles{% endif %}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+
+{% elif b.kind == "episodes" %}
+  <h2>{{ "Specials" if scope.season == 0 else "Season " ~ scope.season }}</h2>
+  <ul class="grid stills">
+    {% for it in b.entries %}
+    <li class="{{ '' if it.searchable else 'no-subs' }}">
+      <a href="/?show={{ scope.show }}&season={{ scope.season }}&episode={{ it.key }}#browse">
+        <img src="/art/{{ it.key }}/still.jpg" alt="" loading="{{ 'eager' if loop.index <= 18 else 'lazy' }}" decoding="async" width="400" height="225">
+        <span class="cap"><span class="epno">{{ it.episode or "–" }}</span> {{ it.title }}</span>
+        {% if not it.searchable %}<span class="sub">no subtitles</span>{% elif not it.playable %}<span class="sub">video missing</span>{% endif %}
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+
+{% elif b.kind == "transcript" %}
+  {% set m = b.media %}
+  <div class="transcript-head">
+    <img src="/art/{{ m.rating_key }}/{{ 'still' if b.still else 'poster' }}.jpg" alt="" class="{{ 'still' if b.still else 'poster' }}">
+    <div>
+      <h2>{% if m.kind == "episode" %}S{{ "%02d" | format(m.season or 0) }}E{{ "%02d" | format(m.episode or 0) }} · {% endif %}{{ m.title }}{% if m.kind == "movie" and m.year %} ({{ m.year }}){% endif %}</h2>
+      {% if b.total %}
+        <p class="muted">{{ b.total }} subtitle lines. Search above, or pick a line below to start a clip.</p>
+      {% else %}
+        <p class="muted">No subtitles for this {{ m.kind }}, so it can't be clipped yet.</p>
+      {% endif %}
+      {% if not m.playable %}<p class="notice">The video file for this {{ m.kind }} is missing or empty on the server.</p>{% endif %}
+    </div>
+  </div>
+  {% if b.lines %}
+  <ol class="transcript">
+    {% for l in b.lines %}
+    <li><a href="/clip/{{ m.rating_key }}/{{ l.idx }}" {% if not m.playable %}aria-disabled="true"{% endif %}><span class="hit-time">{{ l.start_ms | ms }}</span><span>{{ l.text }}</span></a></li>
+    {% endfor %}
+  </ol>
+  {% if b.lines | length < b.total %}
+    <p><a href="{{ request.url.include_query_params(full=1) }}#browse">Show all {{ b.total }} lines</a></p>
+  {% endif %}
+  {% endif %}
+{% endif %}
+</section>

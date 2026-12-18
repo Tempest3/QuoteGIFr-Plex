@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 from typing import Iterator
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -17,6 +18,7 @@ from . import catalog, db, index, janitor, jobs, render
 from .auth import check_render_quota, limit_interactive, require_user
 from .config import Settings
 from .deps import get_db, get_settings
+from .plex import PlexClient
 
 router = APIRouter()
 PAGE = 50
@@ -46,6 +48,8 @@ def search_page(
     season: str | None = None,
     episode: str | None = None,
     page: int = Query(1, ge=1, le=100),
+    tab: str = Query("movies", pattern="^(movies|shows)$"),
+    full: bool = False,
     conn: sqlite3.Connection = Depends(get_db),
     user: dict = Depends(require_user),
 ):
@@ -64,10 +68,70 @@ def search_page(
     if q and not broad:
         hits = index.search(conn, q, limit=PAGE + 1, offset=(page - 1) * PAGE, **scope.search_kwargs())
     more = len(hits) > PAGE
+    browse = None if q else _browse(conn, scope, tab, full)
     return _templates(request).TemplateResponse(request, "search.html", {
         "q": q, "scope": scope, "scope_info": scope_info, "hits": hits[:PAGE], "page": page, "more": more,
-        "broad": broad,
+        "broad": broad, "browse": browse, "tab": tab,
     })
+
+
+TRANSCRIPT_LINES = 400
+
+
+def _browse(conn: sqlite3.Connection, scope: catalog.Scope, tab: str, full: bool) -> dict:
+    """What to show under the search box when nothing has been searched yet."""
+    if scope.media_key:
+        m = catalog.media(conn, scope.media_key)
+        total = conn.execute("SELECT COUNT(*) FROM sub_lines WHERE media_key = ?", (scope.media_key,)).fetchone()[0]
+        n = total if full else TRANSCRIPT_LINES
+        return {"kind": "transcript", "media": m, "lines": index.context(conn, scope.media_key, 0, 0, n - 1),
+                "total": total, "art": m["rating_key"], "still": m["kind"] == "episode"}
+    if scope.show and scope.season is not None:
+        return {"kind": "episodes", "entries": catalog.episodes(conn, scope.show, scope.season)}
+    if scope.show:
+        return {"kind": "seasons", "entries": catalog.season_grid(conn, scope.show), "show": scope.show}
+    if tab == "shows":
+        return {"kind": "shows", "entries": catalog.shows_grid(conn)}
+    return {"kind": "movies", "entries": catalog.movies_grid(conn)}
+
+
+ART_SIZES = {"poster": (200, 300), "still": (400, 225)}
+
+
+@router.get("/art/{key}/{size}.jpg")
+async def artwork(key: int, size: str, request: Request, user=Depends(require_user)):
+    """Plex artwork resized by Plex, cached on the cache drive. The Plex token never reaches browsers."""
+    settings: Settings = request.app.state.settings
+    if size not in ART_SIZES:
+        raise HTTPException(404)
+    out = settings.thumbs_dir / "art" / f"{key}-{size}.jpg"
+    if not out.exists():
+        def fetch() -> bytes | None:
+            conn = db.connect(settings.db_path)
+            try:
+                if not catalog.artwork_key_known(conn, key):
+                    return None
+            finally:
+                conn.close()
+            plex = PlexClient(settings.plex_url, settings.plex_token.get_secret_value(), 20)
+            try:
+                return plex.photo(key, *ART_SIZES[size])
+            finally:
+                plex.close()
+        async with request.app.state.art_sem:
+            if not out.exists():
+                try:
+                    data = await asyncio.to_thread(fetch)
+                except (httpx.HTTPError, ValueError):
+                    raise HTTPException(404, "no artwork")
+                if data is None:
+                    raise HTTPException(404)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                tmp = out.with_suffix(".part")
+                tmp.write_bytes(data)
+                tmp.replace(out)
+    janitor.touch(out)
+    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
 
 
 @router.get("/api/titles")

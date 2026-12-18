@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{% if q %}{{ q }} · {% endif %}QuoteGIFr{% endblock %}
 {% block content %}
-<form class="search" method="get" action="/" id="search-form" data-remember-search="{{ 'yes' if q else '' }}">
+<form class="search" method="get" action="/" id="search-form" data-remember-search="{{ 'yes' if q or (browse and browse.kind == 'transcript') else '' }}">
   <input type="hidden" name="movie" value="{{ scope.movie or '' }}">
   <input type="hidden" name="show" value="{{ scope.show or '' }}">
   <input type="hidden" name="season" value="{{ scope.season if scope.season is not none else '' }}">
@@ -32,7 +32,7 @@
   </div>
 
   <div class="query">
-    <input type="search" name="q" value="{{ q }}" placeholder='Type a quote, e.g. "this is the way"' autofocus required maxlength="200">
+    <input type="search" name="q" value="{{ q }}" placeholder='Type a quote, e.g. "this is the way"' {% if not browse or browse.kind != "movies" and browse.kind != "shows" %}autofocus{% endif %} required maxlength="200">
     <button type="submit">Search</button>
   </div>
   <p class="hint">Use "double quotes" for an exact phrase.</p>
@@ -76,4 +76,6 @@
     <p class="notice">No lines found for <strong>{{ q }}</strong>{% if scope_info %} in {{ scope_info.parts | join(" › ") }}{% endif %}.</p>
   {% endif %}
 {% endif %}
+
+{% if browse %}{% include "_browse.html" %}{% endif %}
 {% endblock %}

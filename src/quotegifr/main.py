@@ -109,6 +109,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.server_info = auth.ServerInfo(settings, app.state.plextv_factory(auth.client_id(conn)))
         app.state.rate_limiter = auth.RateLimiter()
         app.state.preview_sem = asyncio.Semaphore(1)  # frame grabs + quick previews, one at a time
+        app.state.art_sem = asyncio.Semaphore(4)      # artwork fetches from Plex
         tasks = [asyncio.create_task(_janitor_loop(settings, conn))]
         if settings.plex_url and settings.plex_token.get_secret_value() and settings.sync_interval_min > 0:
             tasks.append(asyncio.create_task(_sync_loop(settings)))

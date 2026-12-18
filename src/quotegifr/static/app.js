@@ -344,10 +344,28 @@ document.addEventListener("click", async (e) => {
 // ---- navigation: "Back to results" returns to the last search in this tab
 function initNav() {
   const KEY = "qgf:lastSearch";
-  if ($("#search-form")?.dataset.rememberSearch) sessionStorage.setItem(KEY, location.pathname + location.search);
+  if ($("#search-form")?.dataset.rememberSearch) sessionStorage.setItem(KEY, location.pathname + location.search + location.hash);
   const back = $('[data-role="back-to-results"]');
   const last = sessionStorage.getItem(KEY);
   if (back && last) { back.href = last; back.hidden = false; }
 }
 
 document.addEventListener("DOMContentLoaded", () => { initNav(); initScope(); initEditor(); initResult(); });
+
+// Browse grid: instant client-side title filter.
+function initGridFilter() {
+  const input = document.querySelector('[data-role="grid-filter"]');
+  const grid = document.querySelector('[data-role="grid"]');
+  if (!input || !grid) return;
+  const items = [...grid.children];
+  const empty = document.querySelector('[data-role="grid-empty"]');
+  const strip = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const titles = items.map((li) => strip(li.dataset.title || ""));
+  input.addEventListener("input", () => {
+    const q = strip(input.value.trim());
+    let shown = 0;
+    items.forEach((li, i) => { const ok = !q || titles[i].includes(q); li.hidden = !ok; shown += ok; });
+    if (empty) empty.hidden = shown > 0;
+  });
+}
+document.addEventListener("DOMContentLoaded", initGridFilter);

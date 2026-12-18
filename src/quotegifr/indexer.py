@@ -113,7 +113,8 @@ def _upsert(conn: sqlite3.Connection, item: Item, langs: list[str], existed: boo
     playable = 1 if item.file_path and (item.file_size or 0) > 0 else 0
     cols = dict(
         kind=item.kind, library_id=item.library_id, title=item.title, year=item.year,
-        show_key=item.show_key, show_title=item.show_title, season=item.season, episode=item.episode,
+        show_key=item.show_key, show_title=item.show_title, season_key=item.season_key,
+        season=item.season, episode=item.episode,
         file_path=item.file_path, file_size=item.file_size, duration_ms=item.duration_ms,
         playable=playable, plex_updated_at=item.updated_at,
     )
