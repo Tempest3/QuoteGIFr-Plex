@@ -1,3 +1,6 @@
+import html as html_lib
+import json
+import re
 import time
 
 import pytest
@@ -128,3 +131,69 @@ def test_render_end_to_end(tmp_path, sample_video):
 def test_highlight_escapes_subtitle_html():
     out = str(highlight("<script>x</script> \x02back\x03"))
     assert out == "&lt;script&gt;x&lt;/script&gt; <mark>back</mark>"
+
+
+def _wait(client, rid):
+    for _ in range(100):
+        st = client.get(f"/api/renders/{rid}").json()
+        if st["status"] in ("done", "error"):
+            return st
+        time.sleep(0.1)
+    raise AssertionError("render did not finish")
+
+
+def test_editor_trim_captions_preview_and_reopen(tmp_path, sample_video):
+    app, s = _app(tmp_path, dev_auth_bypass=True, path_map=f"/data/movies:{sample_video.parent}")
+    _seed(s)
+    with TestClient(app) as client:
+        # lines API for "load more"
+        lines = client.get("/api/media/1/lines", params={"start": 0, "end": 3}).json()["lines"]
+        assert [ln["idx"] for ln in lines] == [0, 1, 2, 3]
+        assert client.get("/api/media/1/lines", params={"start": 0, "end": 99}).status_code == 422
+
+        # exact frame for a trim handle (cached on disk)
+        f = client.get("/api/media/1/frame", params={"t": 2503, "w": 320})
+        assert f.status_code == 200 and f.content[:2] == b"\xff\xd8"
+        assert (s.thumbs_dir / "1" / "2500_320.jpg").exists()
+        assert client.get("/api/media/1/frame", params={"t": 0, "w": 999}).status_code == 422
+        assert client.get("/api/media/1/frame", params={"t": 999999}).status_code == 422
+
+        # trims must stay near the selected lines; overlong is refused
+        body = {"media_key": 1, "start_idx": 1, "end_idx": 1}
+        assert client.post("/api/renders", json=body | {"start_ms": 0, "end_ms": 20000}).status_code == 422
+        assert client.post("/api/renders", json=body | {"start_ms": 0, "end_ms": 99999}).status_code == 422
+
+        # quick preview: small MP4, cached by recipe
+        p = client.post("/api/previews", json=body | {"start_ms": 1800, "end_ms": 3600}).json()
+        assert p["start_ms"] == 1800 and p["end_ms"] == 3600
+        v = client.get(p["url"])
+        assert v.status_code == 200 and v.content[4:8] == b"ftyp"
+        assert client.post("/api/previews", json=body | {"start_ms": 1800, "end_ms": 3600}).json()["url"] == p["url"]
+
+        # trimmed render with an edited caption
+        r = client.post("/api/renders", json=body | {"end_idx": 2, "start_ms": 1900, "end_ms": 4500,
+                                                     "captions": {"1": "Custom words", "2": ""}, "fmt": "mp4"})
+        assert r.status_code == 202, r.text
+        rid = r.json()["id"]
+        assert _wait(client, rid)["status"] == "done"
+        page = client.get(f"/r/{rid}").text
+        assert "Custom words" in page and "be back" not in page and "la la" not in page
+        assert f'/clip/1/1?from={rid}' in page  # "Edit this clip"
+
+        # reopening restores selection, trim, options and caption edits
+        html = client.get(f"/clip/1/1", params={"from": rid}).text
+        init = json.loads(html_lib.unescape(re.search(r'data-init="([^"]*)"', html).group(1)))
+        assert init["start_idx"] == 1 and init["end_idx"] == 2
+        assert (init["in_ms"], init["out_ms"], init["fmt"]) == (1900, 4500, "mp4")
+        assert init["captions"] == {"1": "Custom words", "2": ""}
+
+
+def test_clip_page_end_param_and_nav(tmp_path):
+    app, s = _app(tmp_path, dev_auth_bypass=True)
+    _seed(s)
+    with TestClient(app) as client:
+        html = client.get("/clip/1/0", params={"end": 2}).text
+        init = json.loads(html_lib.unescape(re.search(r'data-init="([^"]*)"', html).group(1)))
+        assert (init["start_idx"], init["end_idx"]) == (0, 2)
+        assert 'data-role="back-to-results"' in html and ">New search<" in html
+        assert client.get("/clip/1/77").status_code == 404

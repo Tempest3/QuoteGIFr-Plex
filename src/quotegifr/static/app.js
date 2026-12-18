@@ -114,56 +114,211 @@ function showMedia(box, s) {
   box.replaceChildren(media);
 }
 
-function initClip() {
-  const clip = $("#clip");
-  if (!clip) return;
+// ---- clip editor (scrubber) --------------------------------------------------
+const fmtMs = (ms) => {
+  ms = Math.max(0, Math.round(ms));
+  const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60, d = Math.floor(ms / 100) % 10;
+  const mm = String(m).padStart(h ? 2 : 1, "0"), ss = String(s).padStart(2, "0");
+  return (h ? `${h}:` : "") + `${mm}:${ss}.${d}`;
+};
+const PAD_BEFORE = 250, PAD_AFTER = 400;
+
+function initEditor() {
+  const ed = $("#editor");
+  if (!ed) return;
+  const mediaKey = Number(ed.dataset.media);
+  const maxMs = Number(ed.dataset.maxMs);
+  const windowMs = Number(ed.dataset.windowMs);
+  const durationMs = Number(ed.dataset.duration) || Infinity;
+  const init = JSON.parse(ed.dataset.init);
+  const list = $("#lines");
   const form = $("#render-form");
   const status = $("#render-status");
-  const dur = $("#duration");
-  const lines = [...clip.querySelectorAll(".line")];
-  const selected = () => lines.filter((l) => l.classList.contains("selected"));
-  const updateDuration = () => {
-    const sel = selected();
-    if (!sel.length) return;
-    const ms = Number(sel.at(-1).dataset.endMs) - Number(sel[0].dataset.startMs) + 650;
-    dur.textContent = `≈ ${(ms / 1000).toFixed(1)} s`;
-    dur.classList.toggle("over", ms > Number(clip.dataset.maxMs));
+  const state = {
+    start: init.start_idx, end: init.end_idx,
+    inMs: init.in_ms ?? null, outMs: init.out_ms ?? null,
+    captions: Object.fromEntries(Object.entries(init.captions || {}).map(([k, v]) => [Number(k), v])),
   };
-  updateDuration();
+  // options
+  form.elements.fmt.value = init.fmt || "gif";
+  form.elements.width.value = String(init.width || 480);
+  form.elements.fps.value = String(init.fps || 12);
+  form.elements.burn_captions.checked = init.burn_captions ?? true;
 
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const btn = form.querySelector("button[type=submit]");
-    btn.disabled = true;
-    status.replaceChildren(el("p", { className: "spinner" }, "Rendering…"));
-    try {
-      const fd = new FormData(form);
-      const r = await fetch("/api/renders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          media_key: Number(clip.dataset.media),
-          start_idx: Number(clip.dataset.start),
-          end_idx: Number(clip.dataset.end),
-          fmt: fd.get("fmt"), width: Number(fd.get("width")), fps: Number(fd.get("fps")),
-          burn_captions: fd.get("burn_captions") === "on",
-        }),
+  const rows = () => [...list.children];
+  const row = (idx) => list.querySelector(`[data-idx="${idx}"]`);
+  const lineStart = (idx) => Number(row(idx).dataset.startMs);
+  const lineEnd = (idx) => Number(row(idx).dataset.endMs);
+  const defaultIn = () => Math.max(0, lineStart(state.start) - PAD_BEFORE);
+  const defaultOut = () => Math.min(durationMs, lineEnd(state.end) + PAD_AFTER);
+  const clipMs = () => state.outMs - state.inMs;
+
+  // ---- line selection
+  function select(start, end, keepTrim = false) {
+    state.start = start; state.end = end;
+    if (!keepTrim || state.inMs === null) { state.inMs = defaultIn(); state.outMs = defaultOut(); }
+    render();
+    loadFrames();
+  }
+  function wouldFit(idx) {
+    const s = Math.min(idx, state.start), e = Math.max(idx, state.end);
+    return lineEnd(e) + PAD_AFTER - Math.max(0, lineStart(s) - PAD_BEFORE) <= maxMs;
+  }
+  function onLine(li) {
+    const idx = Number(li.dataset.idx);
+    if (li.classList.contains("disabled")) return;
+    if (idx < state.start || idx > state.end) select(Math.min(idx, state.start), Math.max(idx, state.end));
+    else if (state.start === state.end) return;
+    else if (idx === state.start) select(idx + 1, state.end);
+    else if (idx === state.end) select(state.start, idx - 1);
+    else select(idx, idx);
+  }
+  list.addEventListener("click", (e) => { const li = e.target.closest(".line"); if (li) onLine(li); });
+  list.addEventListener("keydown", (e) => {
+    const li = e.target.closest(".line");
+    if (li && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onLine(li); }
+  });
+
+  function lineEl(ln) {
+    const li = el("li", { className: "line", tabIndex: 0, role: "button" });
+    Object.assign(li.dataset, { idx: ln.idx, startMs: ln.start_ms, endMs: ln.end_ms });
+    li.append(el("span", { className: "t" }, fmtMs(ln.start_ms)), el("span", { className: "x" }, ln.text));
+    return li;
+  }
+  async function loadMore(dir) {
+    const first = Number(rows()[0].dataset.idx), last = Number(rows().at(-1).dataset.idx);
+    const [start, end] = dir < 0 ? [Math.max(0, first - 10), first - 1] : [last + 1, last + 10];
+    if (end < start) return;
+    const { lines } = await getJSON(`/api/media/${mediaKey}/lines?start=${start}&end=${end}`);
+    if (dir < 0) list.prepend(...lines.map(lineEl)); else list.append(...lines.map(lineEl));
+    if (!lines.length) $(`[data-action="more-${dir < 0 ? "before" : "after"}"]`, ed).hidden = true;
+    render();
+  }
+  $('[data-action="more-before"]', ed).addEventListener("click", () => loadMore(-1));
+  $('[data-action="more-after"]', ed).addEventListener("click", () => loadMore(1));
+
+  // ---- trim handles
+  const ranges = { in: $("#in-range"), out: $("#out-range") };
+  const outputs = { in: $("#in-time"), out: $("#out-time") };
+  function setTrim(which, ms, { frames = true } = {}) {
+    const lo = Math.max(0, lineStart(state.start) - windowMs);
+    const hi = Math.min(durationMs, lineEnd(state.end) + windowMs);
+    if (which === "in") state.inMs = Math.min(Math.max(lo, Math.round(ms)), state.outMs - 200);
+    else state.outMs = Math.max(Math.min(hi, Math.round(ms)), state.inMs + 200);
+    render();
+    if (frames) loadFrames(which);
+  }
+  for (const which of ["in", "out"]) {
+    ranges[which].addEventListener("input", () => setTrim(which, Number(ranges[which].value), { frames: false }));
+    ranges[which].addEventListener("change", () => setTrim(which, Number(ranges[which].value)));
+    for (const b of ed.querySelectorAll(`[data-handle="${which}"] [data-nudge]`)) {
+      b.addEventListener("click", () => setTrim(which, (which === "in" ? state.inMs : state.outMs) + Number(b.dataset.nudge)));
+    }
+  }
+  $('[data-action="reset-trim"]', ed).addEventListener("click", () => select(state.start, state.end));
+
+  // Frame previews: fetched only when a handle settles, never while dragging (CPU budget).
+  const frameImgs = { in: $("#frame-in"), out: $("#frame-out") };
+  function fetchFrame(which) {
+    const t = which === "in" ? state.inMs : Math.max(0, state.outMs - 42);
+    const img = frameImgs[which];
+    img.classList.add("loading");
+    img.onload = img.onerror = () => img.classList.remove("loading");
+    img.src = `/api/media/${mediaKey}/frame?t=${t}&w=320`;
+  }
+  const fetchers = { in: debounce(() => fetchFrame("in"), 250), out: debounce(() => fetchFrame("out"), 250) };
+  function loadFrames(which) {
+    if (which !== "out") fetchers.in();
+    if (which !== "in") fetchers.out();
+  }
+
+  // ---- captions
+  const capBox = $("#captions");
+  function renderCaptions() {
+    capBox.replaceChildren();
+    for (let i = state.start; i <= state.end; i++) {
+      const r = row(i);
+      if (!r) continue;
+      const orig = r.querySelector(".x").textContent;
+      const ta = el("textarea", { rows: 2, maxLength: 200, value: state.captions[i] ?? orig });
+      ta.addEventListener("input", () => {
+        if (ta.value === orig) delete state.captions[i]; else state.captions[i] = ta.value;
       });
-      const body = await r.json();
-      if (!r.ok) throw new Error(body.detail || r.statusText);
+      const label = el("label", { className: "caption" });
+      label.append(el("span", { className: "t" }, fmtMs(lineStart(i))), ta);
+      capBox.append(label);
+    }
+  }
+
+  // ---- paint
+  function render() {
+    for (const li of rows()) {
+      const idx = Number(li.dataset.idx);
+      const sel = idx >= state.start && idx <= state.end;
+      li.classList.toggle("selected", sel);
+      li.classList.toggle("disabled", !sel && !wouldFit(idx));
+    }
+    const lo = Math.max(0, lineStart(state.start) - windowMs);
+    const hi = Math.min(durationMs, lineEnd(state.end) + windowMs);
+    for (const which of ["in", "out"]) {
+      Object.assign(ranges[which], { min: lo, max: hi });
+      ranges[which].value = which === "in" ? state.inMs : state.outMs;
+      outputs[which].textContent = fmtMs(which === "in" ? state.inMs : state.outMs);
+    }
+    const ms = clipMs(), over = ms > maxMs;
+    $("#meter-fill").style.width = `${Math.min(100, (ms / maxMs) * 100)}%`;
+    $("#meter-fill").classList.toggle("over", over);
+    $("#meter-text").textContent = `${(ms / 1000).toFixed(2)} s of ${(maxMs / 1000).toFixed(0)} s max` + (over ? " — too long" : "");
+    for (const b of ed.querySelectorAll('[data-action="preview"], #render-form [type=submit]')) {
+      if (!b.hasAttribute("data-unplayable")) b.disabled = over || b.dataset.busy === "1";
+    }
+    if (capBox.dataset.range !== `${state.start}-${state.end}`) {
+      capBox.dataset.range = `${state.start}-${state.end}`;
+      for (const k of Object.keys(state.captions)) if (k < state.start || k > state.end) delete state.captions[k];
+      renderCaptions();
+    }
+  }
+
+  // ---- render / preview
+  function payload(extra = {}) {
+    const fd = new FormData(form);
+    return {
+      media_key: mediaKey, start_idx: state.start, end_idx: state.end,
+      start_ms: state.inMs, end_ms: state.outMs, captions: state.captions,
+      fmt: fd.get("fmt"), width: Number(fd.get("width")), fps: Number(fd.get("fps")),
+      burn_captions: fd.get("burn_captions") === "on", ...extra,
+    };
+  }
+  async function post(url, body) {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || r.statusText);
+    return data;
+  }
+  async function busy(btn, label, fn) {
+    btn.dataset.busy = "1"; btn.disabled = true;
+    const old = btn.textContent; btn.textContent = label;
+    try { await fn(); } catch (err) { status.replaceChildren(el("p", { className: "notice" }, String(err.message || err))); }
+    finally { btn.dataset.busy = ""; btn.textContent = old; render(); }
+  }
+  $('[data-action="preview"]', ed).addEventListener("click", (e) => busy(e.currentTarget, "Previewing…", async () => {
+    status.replaceChildren(el("p", { className: "spinner" }, "Making a quick preview…"));
+    const p = await post("/api/previews", payload());
+    status.replaceChildren(el("video", { src: p.url, autoplay: true, loop: true, muted: true, playsInline: true, className: "preview" }),
+                          el("p", { className: "hint" }, "Low-resolution preview. Make it when the timing looks right."));
+  }));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    busy(form.querySelector("[type=submit]"), "Rendering…", async () => {
+      status.replaceChildren(el("p", { className: "spinner" }, "Rendering…"));
+      const body = await post("/api/renders", payload());
       const s = await poll(body.id, () => {});
       if (s.status === "error") throw new Error(s.error || "render failed");
-      const box = el("div", { className: "media" });
-      showMedia(box, s);
-      const link = el("a", { href: s.page, className: "button" }, "Open / share →");
-      status.replaceChildren(box, el("p", { className: "actions" }, null));
-      status.lastChild.append(link);
-    } catch (err) {
-      status.replaceChildren(el("p", { className: "notice" }, String(err.message || err)));
-    } finally {
-      btn.disabled = false;
-    }
+      location.href = s.page;  // the share/download page, which links back here
+    });
   });
+
+  if (state.inMs === null) select(state.start, state.end); else { render(); loadFrames(); }
 }
 
 function initResult() {
@@ -186,4 +341,13 @@ document.addEventListener("click", async (e) => {
   catch { prompt("Copy this link:", b.dataset.url); }
 });
 
-document.addEventListener("DOMContentLoaded", () => { initScope(); initClip(); initResult(); });
+// ---- navigation: "Back to results" returns to the last search in this tab
+function initNav() {
+  const KEY = "qgf:lastSearch";
+  if ($("#search-form")?.dataset.rememberSearch) sessionStorage.setItem(KEY, location.pathname + location.search);
+  const back = $('[data-role="back-to-results"]');
+  const last = sessionStorage.getItem(KEY);
+  if (back && last) { back.href = last; back.hidden = false; }
+}
+
+document.addEventListener("DOMContentLoaded", () => { initNav(); initScope(); initEditor(); initResult(); });

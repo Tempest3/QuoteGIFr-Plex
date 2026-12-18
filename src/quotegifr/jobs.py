@@ -37,6 +37,12 @@ class ClipRequest:
     fmt: str = "gif"
     width: int = 480
     fps: int = 12
+    start_ms: int | None = None  # fine trim; defaults to first line start - pad_before
+    end_ms: int | None = None    # fine trim; defaults to last line end + pad_after
+    captions: dict[int, str] | None = None  # per-line caption text overrides, keyed by line idx
+
+
+TRIM_WINDOW_MS = 5000  # how far trims may reach beyond the selected lines
 
 
 def build_recipe(conn: sqlite3.Connection, req: ClipRequest, max_clip_ms: int) -> Recipe:
@@ -53,16 +59,27 @@ def build_recipe(conn: sqlite3.Connection, req: ClipRequest, max_clip_ms: int) -
     lines = index.context(conn, req.media_key, req.start_idx, 0, req.end_idx - req.start_idx)
     if not lines or lines[0].idx != req.start_idx or lines[-1].idx != req.end_idx:
         raise ValueError("those subtitle lines don't exist")
-    pad_b = max(0, min(req.pad_before_ms, 3000))
-    pad_a = max(0, min(req.pad_after_ms, 3000))
-    start = max(0, lines[0].start_ms - pad_b)
-    end = lines[-1].end_ms + pad_a
+    if req.start_ms is None or req.end_ms is None:
+        start = max(0, lines[0].start_ms - max(0, min(req.pad_before_ms, 3000)))
+        end = lines[-1].end_ms + max(0, min(req.pad_after_ms, 3000))
+    else:
+        lo = max(0, lines[0].start_ms - TRIM_WINDOW_MS)
+        hi = lines[-1].end_ms + TRIM_WINDOW_MS
+        if not (lo <= req.start_ms < req.end_ms <= hi):
+            raise ValueError("the trim must stay within a few seconds of the selected lines")
+        start, end = req.start_ms, req.end_ms
     if m["duration_ms"]:
         end = min(end, m["duration_ms"])
     # Only the selected lines: padding must not drag in a flash of the neighbouring line.
-    caps = [CaptionIn(start_ms=ln.start_ms, end_ms=ln.end_ms, text=ln.text[:200]) for ln in lines]
+    overrides = req.captions or {}
+    caps = []
+    for ln in lines:
+        text = overrides.get(ln.idx, ln.text)[:200]
+        if text.strip():
+            caps.append(CaptionIn(start_ms=ln.start_ms, end_ms=ln.end_ms, text=text, idx=ln.idx))
     recipe = Recipe(media_key=req.media_key, start_ms=start, end_ms=end, captions=caps,
-                    burn_captions=req.burn_captions, fmt=req.fmt, width=req.width, fps=req.fps)
+                    burn_captions=req.burn_captions, fmt=req.fmt, width=req.width, fps=req.fps,
+                    source_lines=(req.start_idx, req.end_idx))
     recipe.check_limits(max_clip_ms, m["duration_ms"])
     return recipe
 
@@ -75,6 +92,17 @@ def create_render(conn: sqlite3.Connection, recipe: Recipe, user_id: int | None)
             (rid, user_id, recipe.media_key, recipe.start_ms, recipe.end_ms, recipe.model_dump_json()),
         )
     return rid
+
+
+def resolve_source(conn: sqlite3.Connection, settings: Settings, media_key: int) -> tuple[sqlite3.Row, Path]:
+    """Media row and the local path of its video file. Raises FileNotFoundError with a user-facing message."""
+    m = catalog.media(conn, media_key)
+    if m is None or not m["file_path"]:
+        raise FileNotFoundError("this title is no longer in the Plex library")
+    src = Path(settings.paths.to_local(m["file_path"]))
+    if not src.exists():
+        raise FileNotFoundError("video file not found on the server")
+    return m, src
 
 
 def output_path(settings: Settings, rid: str, fmt: str) -> Path:
@@ -137,12 +165,7 @@ class RenderQueue:
         try:
             row = conn.execute("SELECT recipe_json, media_key FROM renders WHERE id = ?", (rid,)).fetchone()
             recipe = Recipe.model_validate_json(row["recipe_json"])
-            m = catalog.media(conn, row["media_key"])
-            if m is None or not m["file_path"]:
-                raise FileNotFoundError("this title is no longer in the Plex library")
-            src = Path(self.settings.paths.to_local(m["file_path"]))
-            if not src.exists():
-                raise FileNotFoundError("video file not found on the server")
+            _, src = resolve_source(conn, self.settings, row["media_key"])
             return recipe, src
         finally:
             conn.close()

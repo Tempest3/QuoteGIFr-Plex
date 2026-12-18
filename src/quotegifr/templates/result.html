@@ -6,6 +6,7 @@
   {% if r.fmt == "mp4" %}<meta property="og:video" content="{{ public_url }}{{ file_url }}">
   {% else %}<meta property="og:image" content="{{ public_url }}{{ file_url }}">{% endif %}
 {% endblock %}
+{% block nav %}{% include "_nav.html" %}{% endblock %}
 {% block content %}
 <div class="result" id="result" data-id="{{ r.id }}" data-status="{{ status }}" data-fmt="{{ r.fmt }}" data-file="{{ file_url }}">
   <div class="media" id="media">

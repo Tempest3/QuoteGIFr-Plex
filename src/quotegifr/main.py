@@ -98,6 +98,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             log.warning("DEV_AUTH_BYPASS is on: anyone who can reach this server can use it")
         app.state.db = conn
         app.state.render_queue = jobs.RenderQueue(settings)
+        app.state.preview_sem = asyncio.Semaphore(1)  # frame grabs + quick previews, one at a time
         tasks = [asyncio.create_task(_janitor_loop(settings, conn))]
         if settings.plex_url and settings.plex_token.get_secret_value() and settings.sync_interval_min > 0:
             tasks.append(asyncio.create_task(_sync_loop(settings)))

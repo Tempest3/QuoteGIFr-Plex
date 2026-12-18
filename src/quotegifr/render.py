@@ -32,6 +32,7 @@ class CaptionIn(BaseModel):
     start_ms: int = Field(ge=0)
     end_ms: int = Field(ge=0)
     text: str = Field(max_length=200)
+    idx: int | None = None  # source subtitle line, so the editor can restore edits
 
 
 class Recipe(BaseModel):
@@ -45,6 +46,8 @@ class Recipe(BaseModel):
     width: int = 480
     fps: int = 12
     fmt: Format = "gif"
+    # Subtitle line range the clip was built from; lets the editor reopen it. Not used for rendering.
+    source_lines: tuple[int, int] | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "Recipe":

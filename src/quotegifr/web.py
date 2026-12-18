@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import shutil
 import sqlite3
 from typing import Iterator
 
@@ -11,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import catalog, db, index, janitor, jobs
+from . import catalog, db, index, janitor, jobs, render
 from .config import Settings
 
 router = APIRouter()
@@ -101,18 +103,89 @@ def api_episodes(show_key: int, season: int, conn=Depends(get_db), user=Depends(
     return {"episodes": catalog.episodes(conn, show_key, season)}
 
 
-# --- clip page -----------------------------------------------------------------
+# --- clip editor (scrubber) ------------------------------------------------------
+
+CONTEXT_LINES = 6
+
 
 @router.get("/clip/{media_key}/{idx}", response_class=HTMLResponse)
-def clip_page(request: Request, media_key: int, idx: int, conn=Depends(get_db), user=Depends(require_user),
-              settings: Settings = Depends(get_settings)):
+def clip_page(request: Request, media_key: int, idx: int, end: int | None = None, src: str | None = Query(None, alias="from"),
+              conn=Depends(get_db), user=Depends(require_user), settings: Settings = Depends(get_settings)):
     m = catalog.media(conn, media_key)
-    lines = index.context(conn, media_key, idx, before=6, after=6)
-    if m is None or not any(ln.idx == idx for ln in lines):
+    if m is None:
+        raise HTTPException(404, "title not found")
+    init: dict = {"start_idx": idx, "end_idx": idx}
+    if src:  # reopen a previous render with its selection, trim, captions and options
+        row = conn.execute("SELECT recipe_json FROM renders WHERE id = ? AND media_key = ?", (src, media_key)).fetchone()
+        if row:
+            r = json.loads(row["recipe_json"])
+            sel = r.get("source_lines") or [idx, idx]
+            lines_sel = index.context(conn, media_key, sel[0], 0, sel[1] - sel[0])
+            by_idx = {c.get("idx"): c["text"] for c in r.get("captions", [])}
+            overrides = {}
+            for ln in lines_sel:
+                text = by_idx.get(ln.idx, "")  # a missing selected line was blanked
+                if text != ln.text[:200]:
+                    overrides[str(ln.idx)] = text
+            init = {
+                "start_idx": sel[0], "end_idx": sel[1], "in_ms": r["start_ms"], "out_ms": r["end_ms"],
+                "fmt": r["fmt"], "width": r["width"], "fps": r["fps"], "burn_captions": r["burn_captions"],
+                "captions": overrides,
+            }
+    elif end is not None and idx <= end <= idx + 40:
+        init["end_idx"] = end
+    lines = index.context(conn, media_key, init["start_idx"], CONTEXT_LINES,
+                          init["end_idx"] - init["start_idx"] + CONTEXT_LINES)
+    if not any(ln.idx == init["start_idx"] for ln in lines):
         raise HTTPException(404, "line not found")
     return _templates(request).TemplateResponse(request, "clip.html", {
-        "m": m, "label": catalog.label(m), "lines": lines, "idx": idx, "max_clip_ms": settings.max_clip_ms,
+        "m": m, "label": catalog.label(m), "lines": lines, "init": init,
+        "max_clip_ms": settings.max_clip_ms, "trim_window_ms": jobs.TRIM_WINDOW_MS,
     })
+
+
+@router.get("/api/media/{media_key}/lines")
+def api_lines(media_key: int, start: int = Query(ge=0), end: int = Query(ge=0),
+              conn=Depends(get_db), user=Depends(require_user)):
+    if end < start or end - start > 60:
+        raise HTTPException(422, "ask for at most 60 lines")
+    lines = index.context(conn, media_key, start, 0, end - start)
+    return {"lines": [{"idx": ln.idx, "start_ms": ln.start_ms, "end_ms": ln.end_ms, "text": ln.text} for ln in lines]}
+
+
+FRAME_WIDTHS = (160, 320)
+
+
+@router.get("/api/media/{media_key}/frame")
+async def api_frame(media_key: int, request: Request, t: int = Query(ge=0), w: int = 320, user=Depends(require_user)):
+    """One exact frame as JPEG for the trim handles. Cached; generation is serialized to bound CPU."""
+    settings: Settings = request.app.state.settings
+    if w not in FRAME_WIDTHS:
+        raise HTTPException(422, f"w must be one of {FRAME_WIDTHS}")
+    t = round(t / 10) * 10
+    out = settings.thumbs_dir / str(media_key) / f"{t}_{w}.jpg"
+    if not out.exists():
+        def lookup():
+            conn = db.connect(settings.db_path)
+            try:
+                return jobs.resolve_source(conn, settings, media_key)
+            finally:
+                conn.close()
+        try:
+            m, src = await asyncio.to_thread(lookup)
+        except FileNotFoundError as e:
+            raise HTTPException(404, str(e))
+        if m["duration_ms"] and t > m["duration_ms"]:
+            raise HTTPException(422, "past the end of the video")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        async with request.app.state.preview_sem:
+            if not out.exists():
+                try:
+                    await render.thumbnail(src, t, w, out, accel=request.app.state.render_queue.accel)
+                except render.RenderError as e:
+                    raise HTTPException(500, str(e)[:300])
+    janitor.touch(out)
+    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 # --- render API ----------------------------------------------------------------
@@ -123,10 +196,20 @@ class RenderIn(BaseModel):
     end_idx: int
     pad_before_ms: int = Field(250, ge=0, le=3000)
     pad_after_ms: int = Field(400, ge=0, le=3000)
+    start_ms: int | None = Field(None, ge=0)
+    end_ms: int | None = Field(None, ge=0)
+    captions: dict[int, str] | None = None
     burn_captions: bool = True
     fmt: str = Field("gif", pattern="^(gif|mp4|webp)$")
     width: int = 480
     fps: int = 12
+
+
+def _http_error(e: Exception) -> HTTPException:
+    if isinstance(e, jobs.QueueFull):
+        return HTTPException(429, str(e))
+    msg = e.errors()[0]["msg"] if hasattr(e, "errors") else str(e)
+    return HTTPException(422, msg.removeprefix("Value error, "))
 
 
 @router.post("/api/renders")
@@ -145,12 +228,55 @@ async def api_create_render(body: RenderIn, request: Request, user=Depends(requi
     try:
         rid = await asyncio.to_thread(prepare)
         queue.submit(rid)
-    except jobs.QueueFull as e:
-        raise HTTPException(429, str(e))
-    except ValueError as e:
-        msg = e.errors()[0]["msg"] if hasattr(e, "errors") else str(e)
-        raise HTTPException(422, msg.removeprefix("Value error, "))
+    except (jobs.QueueFull, ValueError) as e:
+        raise _http_error(e)
     return JSONResponse({"id": rid, "url": f"/r/{rid}"}, status_code=202)
+
+
+@router.post("/api/previews")
+async def api_preview(body: RenderIn, request: Request, user=Depends(require_user)):
+    """Small, fast MP4 of the current selection. Not stored as a render; cached by recipe hash."""
+    settings: Settings = request.app.state.settings
+    spec = body.model_copy(update={"fmt": "mp4", "width": 320, "fps": 12})
+
+    def prepare():
+        conn = db.connect(settings.db_path)
+        try:
+            recipe = jobs.build_recipe(conn, jobs.ClipRequest(**spec.model_dump()), settings.max_clip_ms)
+            _, src = jobs.resolve_source(conn, settings, recipe.media_key)
+            return recipe, src
+        finally:
+            conn.close()
+
+    try:
+        recipe, src = await asyncio.to_thread(prepare)
+    except (ValueError, FileNotFoundError) as e:
+        raise _http_error(e)
+    key = hashlib.sha1(recipe.model_dump_json(exclude={"source_lines"}).encode()).hexdigest()[:20]
+    out = settings.thumbs_dir / "previews" / f"{key}.mp4"
+    if not out.exists():
+        async with request.app.state.preview_sem:
+            if not out.exists():
+                try:
+                    await render.render_clip(src, recipe, out, settings.tmp_dir / f"p-{key}", settings.fonts_dir,
+                                             max_clip_ms=settings.max_clip_ms, timeout_s=settings.render_timeout_s,
+                                             accel=request.app.state.render_queue.accel)
+                except (render.RenderError, ValueError) as e:
+                    raise HTTPException(500, str(e)[:300])
+                finally:
+                    shutil.rmtree(settings.tmp_dir / f"p-{key}", ignore_errors=True)
+    return {"url": f"/p/{key}.mp4", "start_ms": recipe.start_ms, "end_ms": recipe.end_ms}
+
+
+@router.get("/p/{key}.mp4")
+def preview_file(key: str, request: Request, user=Depends(require_user)):
+    if not (len(key) == 20 and all(c in "0123456789abcdef" for c in key)):
+        raise HTTPException(404)
+    path = request.app.state.settings.thumbs_dir / "previews" / f"{key}.mp4"
+    if not path.exists():
+        raise HTTPException(404)
+    janitor.touch(path)
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, max-age=3600"})
 
 
 def _render_row(settings: Settings, rid: str) -> sqlite3.Row | None:
@@ -228,7 +354,9 @@ async def result_page(rid: str, request: Request):
     label = catalog.label(row) if row["kind"] else "a title no longer in the library"
     recipe = json.loads(row["recipe_json"])
     quote = " ".join(c["text"].replace("\n", " ") for c in recipe.get("captions", []))
+    sel = recipe.get("source_lines")
+    edit_url = f"/clip/{row['media_key']}/{sel[0]}?from={rid}" if sel and row["kind"] else None
     return _templates(request).TemplateResponse(request, "result.html", {
-        "r": row, "status": status, "label": label, "quote": quote,
+        "r": row, "status": status, "label": label, "quote": quote, "edit_url": edit_url,
         "file_url": f"/r/{rid}.{row['fmt']}", "public_url": request.app.state.settings.public_url.rstrip("/"),
     })
