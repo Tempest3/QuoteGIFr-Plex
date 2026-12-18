@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -14,6 +16,8 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from .subs import Caption, build_clip_ass
+
+log = logging.getLogger(__name__)
 
 WIDTHS = (320, 480, 640)
 FPS = (10, 12, 15)
@@ -72,6 +76,9 @@ class VideoInfo:
     sar: float
     hdr: bool
     duration_ms: int | None
+    transfer: str | None = None   # smpte2084 (PQ) / arib-std-b67 (HLG) / ...
+    ten_bit: bool = False
+    dv_profile: int | None = None  # Dolby Vision profile; 5 has no HDR10 base layer
 
     @property
     def display_aspect(self) -> float:
@@ -81,7 +88,9 @@ class VideoInfo:
 def probe(path: Path | str) -> VideoInfo:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "V:0",
-         "-show_entries", "stream=width,height,sample_aspect_ratio,color_transfer:format=duration",
+         "-show_entries",
+         "stream=width,height,sample_aspect_ratio,color_transfer,pix_fmt,bits_per_raw_sample"
+         ":stream_side_data=dv_profile:format=duration",
          "-of", "json", str(path)],
         capture_output=True, text=True, timeout=30,
     )
@@ -97,13 +106,41 @@ def probe(path: Path | str) -> VideoInfo:
         if num > 0 and den > 0:
             sar = num / den
     dur = data.get("format", {}).get("duration")
+    dv = next((sd.get("dv_profile") for sd in s.get("side_data_list", []) if "dv_profile" in sd), None)
+    transfer = s.get("color_transfer")
+    pix = s.get("pix_fmt") or ""
     return VideoInfo(
         width=int(s["width"]),
         height=int(s["height"]),
         sar=sar,
-        hdr=s.get("color_transfer") in ("smpte2084", "arib-std-b67"),
+        hdr=transfer in HDR_TRANSFERS or dv is not None,
         duration_ms=int(float(dur) * 1000) if dur else None,
+        transfer=transfer,
+        ten_bit=any(b in pix for b in ("10", "12")) or str(s.get("bits_per_raw_sample")) in ("10", "12"),
+        dv_profile=int(dv) if dv is not None else None,
     )
+
+
+HDR_TRANSFERS = ("smpte2084", "arib-std-b67")
+
+
+@dataclass(frozen=True)
+class Accel:
+    """How ffmpeg decodes and scales. kind='vaapi' uses the GPU (Intel Arc/iGPU, AMD)."""
+
+    kind: str = "none"
+    device: str | None = None
+    threads: int = 4
+
+    def input_args(self) -> list[str]:
+        args = ["-threads", str(self.threads)]
+        if self.kind == "vaapi":
+            args += ["-hwaccel", "vaapi", "-hwaccel_device", self.device or "/dev/dri/renderD128",
+                     "-hwaccel_output_format", "vaapi"]
+        return args
+
+
+SOFTWARE = Accel()
 
 
 @lru_cache
@@ -129,17 +166,35 @@ def output_size(info: VideoInfo, width: int) -> tuple[int, int]:
     return width, max(2, height)
 
 
-def video_filters(info: VideoInfo, width: int, fps: int | None, ass_path: Path | None, fonts_dir: Path | None) -> list[str]:
+def tonemap_filters(info: VideoInfo) -> list[str]:
+    """HDR -> SDR (BT.709). Input colour properties are stated explicitly because
+    they are lost after GPU scaling/hwdownload. Runs at output size, so it is cheap."""
+    tin = "arib-std-b67" if info.transfer == "arib-std-b67" else "smpte2084"
+    return [
+        f"zscale=tin={tin}:min=bt2020nc:pin=bt2020:rin=tv:t=linear:npl=100",
+        "format=gbrpf32le", "zscale=p=bt709", "tonemap=tonemap=hable:desat=0",
+        "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p",
+    ]
+
+
+def video_filters(
+    info: VideoInfo, width: int, fps: int | None, ass_path: Path | None, fonts_dir: Path | None,
+    accel: Accel = SOFTWARE,
+) -> list[str]:
+    """Order matters for CPU cost: drop frames (fps) and shrink first, then do
+    per-pixel work (tone mapping, subtitles) on the small frames."""
+    w, h = output_size(info, width)
     chain: list[str] = []
-    if info.hdr:
-        chain += [
-            "zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709",
-            "tonemap=tonemap=hable:desat=0", "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p",
-        ]
     if fps:
         chain.append(f"fps={fps}")
-    w, h = output_size(info, width)
-    chain += [f"scale={w}:{h}:flags=lanczos", "setsar=1"]
+    if accel.kind == "vaapi":
+        fmt = "p010" if info.ten_bit or info.hdr else "nv12"
+        chain += [f"scale_vaapi=w={w}:h={h}:format={fmt}", "hwdownload", f"format={fmt}{'le' if fmt == 'p010' else ''}"]
+    else:
+        chain.append(f"scale={w}:{h}:flags={'bicubic' if info.hdr else 'lanczos'}")
+    if info.hdr:
+        chain += tonemap_filters(info)
+    chain.append("setsar=1")
     if ass_path is not None:
         sub = f"subtitles=filename={_esc(str(ass_path))}"
         if fonts_dir is not None:
@@ -150,17 +205,17 @@ def video_filters(info: VideoInfo, width: int, fps: int | None, ass_path: Path |
 
 def build_command(
     src: Path, recipe: Recipe, info: VideoInfo, out: Path,
-    ass_path: Path | None = None, fonts_dir: Path | None = None,
+    ass_path: Path | None = None, fonts_dir: Path | None = None, accel: Accel = SOFTWARE,
 ) -> list[str]:
-    chain = ",".join(video_filters(info, recipe.width, recipe.fps, ass_path, fonts_dir))
+    chain = ",".join(video_filters(info, recipe.width, recipe.fps, ass_path, fonts_dir, accel))
     cmd = [
-        "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+        "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *accel.input_args(),
         "-ss", f"{recipe.start_ms / 1000:.3f}", "-t", f"{recipe.duration_ms / 1000:.3f}",
-        "-i", str(src),
+        "-i", str(src), "-filter_threads", str(accel.threads),
     ]
     if recipe.fmt == "gif":
-        graph = (f"[0:V:0]{chain},split[a][b];[a]palettegen=stats_mode=diff[p];"
-                 "[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle[v]")
+        graph = (f"[0:V:0]{chain},split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];"
+                 "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle[v]")
         cmd += ["-filter_complex", graph, "-map", "[v]", "-an", "-sn", "-dn", "-loop", "0", "-f", "gif"]
     elif recipe.fmt == "mp4":
         cmd += ["-filter_complex", f"[0:V:0]{chain},format=yuv420p[v]", "-map", "[v]", "-an", "-sn", "-dn"]
@@ -198,13 +253,30 @@ async def _run(cmd: list[str], timeout_s: int) -> None:
         raise RenderError(f"ffmpeg failed: {err.decode(errors='replace').strip()[-800:]}")
 
 
+async def _run_with_fallback(make_cmd, accel: Accel, timeout_s: int) -> Accel:
+    """Run with GPU decoding; if that fails (unsupported codec, driver issue), retry in software.
+    Returns the Accel that worked."""
+    try:
+        await _run(make_cmd(accel), timeout_s)
+        return accel
+    except RenderError as e:
+        if accel.kind == "none":
+            raise
+        log.warning("GPU (%s) render failed, retrying in software: %s", accel.kind, str(e)[-300:])
+        sw = Accel(threads=accel.threads)
+        await _run(make_cmd(sw), timeout_s)
+        return sw
+
+
 async def render_clip(
     src: Path, recipe: Recipe, out: Path, work_dir: Path, fonts_dir: Path,
-    max_clip_ms: int = 10_000, timeout_s: int = 90,
+    max_clip_ms: int = 10_000, timeout_s: int = 90, accel: Accel = SOFTWARE,
 ) -> int:
     """Render recipe from src into out (written atomically). Returns output size in bytes."""
     info = await asyncio.to_thread(probe, src)
     recipe.check_limits(max_clip_ms, info.duration_ms)
+    if info.dv_profile == 5:
+        log.warning("%s is Dolby Vision profile 5 (no HDR10 base layer); colours may be off", src.name)
     work_dir.mkdir(parents=True, exist_ok=True)
     ass_path = None
     if recipe.burn_captions and recipe.captions:
@@ -213,19 +285,36 @@ async def render_clip(
         caps = [Caption(c.start_ms, c.end_ms, c.text) for c in recipe.captions]
         ass_path.write_text(build_clip_ass(caps, recipe.start_ms, recipe.end_ms, w, h), encoding="utf-8")
     tmp_out = work_dir / f"out.{recipe.fmt}"
-    await _run(build_command(src, recipe, info, tmp_out, ass_path, fonts_dir), timeout_s)
+    await _run_with_fallback(
+        lambda a: build_command(src, recipe, info, tmp_out, ass_path, fonts_dir, a), accel, timeout_s)
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(tmp_out, out)
     return out.stat().st_size
 
 
-async def thumbnail(src: Path, t_ms: int, width: int, out: Path, timeout_s: int = 30) -> None:
+async def thumbnail(src: Path, t_ms: int, width: int, out: Path, timeout_s: int = 30,
+                    accel: Accel = SOFTWARE) -> None:
     info = await asyncio.to_thread(probe, src)
-    chain = ",".join(video_filters(info, width, None, None, None))
     tmp = out.with_suffix(".part.jpg")
-    await _run([
-        "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
-        "-ss", f"{t_ms / 1000:.3f}", "-i", str(src),
-        "-map", "0:V:0", "-frames:v", "1", "-vf", chain, "-q:v", "4", str(tmp),
-    ], timeout_s)
+
+    def cmd(a: Accel) -> list[str]:
+        chain = ",".join(video_filters(info, width, None, None, None, a))
+        return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *a.input_args(),
+                "-ss", f"{t_ms / 1000:.3f}", "-i", str(src),
+                "-map", "0:V:0", "-frames:v", "1", "-vf", chain, "-q:v", "4", str(tmp)]
+
+    await _run_with_fallback(cmd, accel, timeout_s)
     tmp.replace(out)
+
+
+def detect_accel(setting: str, device: str, threads: int) -> Accel:
+    """HWACCEL=auto|vaapi|none. 'auto' uses VAAPI when the render node is accessible."""
+    setting = setting.lower()
+    if setting == "none":
+        return Accel(threads=threads)
+    usable = os.path.exists(device) and os.access(device, os.R_OK | os.W_OK)
+    if setting == "vaapi" or (setting == "auto" and usable):
+        if not usable:
+            log.warning("HWACCEL=vaapi but %s is not accessible; GPU renders will fall back to software", device)
+        return Accel("vaapi", device, threads)
+    return Accel(threads=threads)

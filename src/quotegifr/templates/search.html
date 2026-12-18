@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}{% if q %}{{ q }} · {% endif %}QuoteGIFr{% endblock %}
+{% block content %}
+<form class="search" method="get" action="/" id="search-form">
+  <input type="hidden" name="movie" value="{{ scope.movie or '' }}">
+  <input type="hidden" name="show" value="{{ scope.show or '' }}">
+  <input type="hidden" name="season" value="{{ scope.season if scope.season is not none else '' }}">
+  <input type="hidden" name="episode" value="{{ scope.episode or '' }}">
+
+  <div class="scope" id="scope">
+    <span class="scope-label">Search in</span>
+    {% if scope_info %}
+      <span class="crumbs">
+        {% for p in scope_info.parts %}<span class="crumb">{{ p }}</span>{% endfor %}
+      </span>
+      <button type="button" class="link" data-action="clear-scope">✕ everything</button>
+      {% if scope.show %}
+        <select data-role="season" aria-label="Season" data-show="{{ scope.show }}" data-selected="{{ scope.season if scope.season is not none else '' }}">
+          <option value="">All seasons</option>
+        </select>
+        <select data-role="episode" aria-label="Episode" data-selected="{{ scope.episode or '' }}" {% if scope.season is none %}hidden{% endif %}>
+          <option value="">All episodes</option>
+        </select>
+      {% endif %}
+    {% else %}
+      <span class="crumb">Everything</span>
+      <span class="picker">
+        <input type="search" data-role="title-picker" placeholder="…or pick a movie / show" autocomplete="off" aria-label="Limit to a movie or show">
+        <ul class="suggestions" data-role="suggestions" hidden></ul>
+      </span>
+    {% endif %}
+  </div>
+
+  <div class="query">
+    <input type="search" name="q" value="{{ q }}" placeholder='Type a quote, e.g. "this is the way"' autofocus required maxlength="200">
+    <button type="submit">Search</button>
+  </div>
+  <p class="hint">Use "double quotes" for an exact phrase.</p>
+</form>
+
+{% if scope_info and not scope_info.searchable %}
+  <p class="notice">This title has no searchable subtitles yet ({{ scope_info.sub_status }}).</p>
+{% endif %}
+
+{% if broad %}
+  <p class="notice">“{{ q }}” is too common to search the whole library. Add more words, use "quotes" for an exact phrase, or pick a movie or show first.</p>
+{% elif q %}
+  {% if hits %}
+    <ol class="hits" start="{{ (page - 1) * 50 + 1 }}">
+      {% for h in hits %}
+      <li>
+        <a class="hit" href="/clip/{{ h.media_key }}/{{ h.idx }}">
+          <span class="hit-title">{{ h.label }}</span>
+          <span class="hit-time">{{ h.start_ms | ms }}</span>
+          <span class="hit-text">{{ h.snippet | highlight }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ol>
+    <nav class="pager">
+      {% if page > 1 %}<a href="{{ request.url.include_query_params(page=page - 1) }}">← Previous</a>{% endif %}
+      {% if more %}<a href="{{ request.url.include_query_params(page=page + 1) }}">More results →</a>{% endif %}
+    </nav>
+  {% else %}
+    <p class="notice">No lines found for <strong>{{ q }}</strong>{% if scope_info %} in {{ scope_info.parts | join(" › ") }}{% endif %}.</p>
+  {% endif %}
+{% endif %}
+{% endblock %}

@@ -15,6 +15,9 @@ def connect(path: Path | str) -> sqlite3.Connection:
     if str(path) != ":memory:":
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
+        # Plenty of RAM on the target box, little CPU: let reads come from the page cache.
+        conn.execute("PRAGMA mmap_size = 2147483648")
+        conn.execute("PRAGMA temp_store = MEMORY")
     return conn
 
 

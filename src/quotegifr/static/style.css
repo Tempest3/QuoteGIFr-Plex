@@ -10,3 +10,65 @@ main { max-width: 960px; margin: 0 auto; padding: 1.5rem 1.25rem; }
 .hero h1 { margin: 2rem 0 .5rem; }
 .hero p { color: var(--muted); }
 mark { background: var(--accent); color: #111; border-radius: 2px; padding: 0 .1em; }
+
+a { color: var(--accent); }
+button, .button, select, input { font: inherit; }
+button, .button {
+  background: var(--accent); color: #111; border: 0; border-radius: 6px; padding: .5rem 1rem;
+  cursor: pointer; text-decoration: none; display: inline-block; font-weight: 600;
+}
+button:disabled { opacity: .5; cursor: default; }
+button.link { background: none; color: var(--muted); padding: 0 .25rem; font-weight: 400; }
+input[type=search], select {
+  background: var(--card); color: var(--fg); border: 1px solid #333944; border-radius: 6px; padding: .5rem .7rem;
+}
+.notice { background: var(--card); border-left: 3px solid var(--accent); padding: .75rem 1rem; }
+.hint, .muted { color: var(--muted); font-size: .875rem; }
+
+.search { display: grid; gap: .75rem; margin-bottom: 1.5rem; }
+.scope { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.scope-label { color: var(--muted); }
+.crumbs { display: inline-flex; flex-wrap: wrap; }
+.crumb { background: var(--card); padding: .2rem .6rem; border-radius: 4px; }
+.crumbs .crumb + .crumb::before { content: "›"; color: var(--muted); margin-right: .4rem; }
+.crumbs .crumb + .crumb { margin-left: .3rem; }
+.picker { position: relative; flex: 1; min-width: 14rem; }
+.picker input { width: 100%; }
+.suggestions {
+  position: absolute; z-index: 5; left: 0; right: 0; margin: .25rem 0 0; padding: .25rem 0; list-style: none;
+  background: var(--card); border: 1px solid #333944; border-radius: 6px; max-height: 20rem; overflow: auto;
+}
+.suggestions li { padding: .4rem .7rem; cursor: pointer; display: flex; gap: .5rem; }
+.suggestions li:hover, .suggestions li.active { background: #262b34; }
+.kind { font-size: .7rem; text-transform: uppercase; color: #111; background: var(--muted); border-radius: 3px; padding: .1rem .3rem; align-self: center; }
+.query { display: flex; gap: .5rem; }
+.query input { flex: 1; font-size: 1.1rem; }
+
+.hits { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem; }
+.hit { display: grid; grid-template-columns: 1fr auto; gap: .2rem 1rem; padding: .7rem 1rem; background: var(--card);
+       border-radius: 6px; color: var(--fg); text-decoration: none; }
+.hit:hover { outline: 1px solid var(--accent); }
+.hit-title { color: var(--muted); font-size: .85rem; }
+.hit-time { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.hit-text { grid-column: 1 / -1; white-space: pre-line; }
+.pager { display: flex; justify-content: space-between; margin: 1rem 0; }
+
+.clip-title { font-size: 1.3rem; }
+.lines { list-style: none; padding: 0; margin: 0 0 .5rem; display: grid; gap: 2px; }
+.line { display: grid; grid-template-columns: 5.5rem 1fr; padding: .4rem .7rem; background: var(--card); border-radius: 4px; }
+.line .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+.line .x { white-space: pre-line; }
+.line.selected { background: #3a3119; outline: 1px solid var(--accent); }
+.options { display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: end; margin: 1rem 0; }
+.options label { display: grid; gap: .2rem; color: var(--muted); font-size: .85rem; }
+.options label.check { display: flex; align-items: center; gap: .4rem; color: var(--fg); font-size: 1rem; }
+.duration { color: var(--muted); font-variant-numeric: tabular-nums; }
+.duration.over { color: #ff6b6b; font-weight: 600; }
+.media img, .media video { max-width: 100%; border-radius: 6px; display: block; }
+.spinner { color: var(--muted); }
+.spinner::before { content: "◐ "; display: inline-block; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.result { display: grid; gap: .5rem; justify-items: start; }
+.quote { font-size: 1.2rem; margin: .5rem 0 0; }
+.source { color: var(--muted); margin: 0; }
+.actions { display: flex; gap: .5rem; flex-wrap: wrap; }

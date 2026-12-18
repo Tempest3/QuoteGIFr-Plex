@@ -40,10 +40,17 @@ A self-hosted rewrite of the 2019 [QuoteGIFr](https://github.com/Acera-chan/Quot
 | `RENDER_CONCURRENCY` | `1` | Simultaneous ffmpeg renders |
 | `RENDER_CACHE_MAX_MB` / `RENDER_CACHE_TTL_HOURS` | `2048` / `48` | |
 | `THUMB_CACHE_MAX_MB` | `256` | |
+| `HWACCEL` | `auto` | `auto` / `vaapi` / `none`. GPU decode + scale via `/dev/dri` (Intel Arc etc.), software fallback |
+| `VAAPI_DEVICE` | `/dev/dri/renderD128` | |
+| `FFMPEG_THREADS` | `4` | CPU threads per render |
 | `SUB_LANGS` | `en` | Preference order (ISO 639-1 or 639-2) |
 | `SYNC_INTERVAL_MIN` | `30` | Plex library sync interval; `0` disables |
 | `INDEX_WINDOW` | `02:00-06:00` | When embedded subtitle tracks may be extracted (reads whole files) |
 | `PUID` / `PGID` | `99` / `100` | |
+
+Pass the GPU with `--device /dev/dri` (the Unraid template does). On a low-power CPU this
+matters: a 10 s GIF from a 4K HDR source costs ~0.8 CPU-seconds with GPU decoding versus ~9 in
+software (and ~69 with a naive filter order).
 
 An Unraid template is in [`unraid/quotegifr.xml`](unraid/quotegifr.xml).
 

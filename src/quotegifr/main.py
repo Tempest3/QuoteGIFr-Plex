@@ -10,13 +10,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import __version__, db, indexer, janitor
+from . import __version__, db, indexer, janitor, jobs, web
 from .config import Settings
 from .index import HL_CLOSE, HL_OPEN
 from .plex import PlexClient
@@ -97,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.dev_auth_bypass:
             log.warning("DEV_AUTH_BYPASS is on: anyone who can reach this server can use it")
         app.state.db = conn
+        app.state.render_queue = jobs.RenderQueue(settings)
         tasks = [asyncio.create_task(_janitor_loop(settings, conn))]
         if settings.plex_url and settings.plex_token.get_secret_value() and settings.sync_interval_min > 0:
             tasks.append(asyncio.create_task(_sync_loop(settings)))
@@ -142,9 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse({"status": "ok" if status == 200 else "degraded",
                              "db": ok_db, "ffmpeg": ok_ffmpeg, "version": __version__}, status)
 
-    @app.get("/", response_class=HTMLResponse)
-    def home(request: Request):
-        return templates.TemplateResponse(request, "home.html", {})
+    app.include_router(web.router)
 
     return app
 

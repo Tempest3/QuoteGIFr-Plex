@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     max_clip_ms: int = Field(10_000, ge=1_000, le=30_000)
     render_concurrency: int = Field(1, ge=1, le=8)
     render_timeout_s: int = Field(90, ge=10)
+    # GPU decode/scale: auto (use /dev/dri if present) | vaapi | none
+    hwaccel: str = Field("auto", pattern="^(auto|vaapi|none)$")
+    vaapi_device: str = "/dev/dri/renderD128"
+    ffmpeg_threads: int = Field(4, ge=1, le=32)  # leave cores for Plex on small CPUs
 
     # Disk budget (local caches only; published GIFs live in R2)
     render_cache_max_mb: int = 2048

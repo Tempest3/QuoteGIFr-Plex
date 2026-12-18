@@ -83,3 +83,40 @@ def test_thumbnail(tmp_path, sample_video):
     out = tmp_path / "t.jpg"
     asyncio.run(render.thumbnail(sample_video, 2500, 320, out))
     assert out.read_bytes()[:2] == b"\xff\xd8"
+
+
+def test_filter_order_shrinks_before_tonemap():
+    hdr = render.VideoInfo(3840, 2160, 1.0, True, None, transfer="smpte2084", ten_bit=True)
+    chain = render.video_filters(hdr, 480, 12, None, None)
+    names = [f.split("=")[0] for f in chain]
+    assert names.index("fps") < names.index("scale") < names.index("tonemap")
+    assert "tin=smpte2084" in chain[names.index("zscale")]
+
+
+def test_vaapi_chain_and_args():
+    hdr = render.VideoInfo(3840, 2160, 1.0, True, None, transfer="arib-std-b67", ten_bit=True)
+    accel = render.Accel("vaapi", "/dev/dri/renderD128", 4)
+    chain = render.video_filters(hdr, 480, 12, None, None, accel)
+    assert chain[1] == "scale_vaapi=w=480:h=270:format=p010"
+    assert "hwdownload" in chain and "tin=arib-std-b67" in ",".join(chain)
+    assert accel.input_args()[2:6] == ["-hwaccel", "vaapi", "-hwaccel_device", "/dev/dri/renderD128"]
+    sdr = render.VideoInfo(1920, 1080, 1.0, False, None)
+    assert "format=nv12" in render.video_filters(sdr, 480, 12, None, None, accel)
+
+
+@needs_ffmpeg
+def test_gpu_failure_falls_back_to_software(tmp_path, sample_video):
+    # A bogus device makes the VAAPI attempt fail; the render must still succeed.
+    accel = render.Accel("vaapi", "/dev/null-no-gpu", 2)
+    recipe = render.Recipe(media_key=1, start_ms=0, end_ms=2000, width=320, fps=10)
+    out = tmp_path / "x.gif"
+    asyncio.run(render.render_clip(sample_video, recipe, out, tmp_path / "w", Settings().fonts_dir, accel=accel))
+    assert out.read_bytes()[:6] == b"GIF89a"
+
+
+def test_detect_accel(tmp_path):
+    assert render.detect_accel("none", "/dev/dri/renderD128", 4).kind == "none"
+    assert render.detect_accel("auto", str(tmp_path / "missing"), 4).kind == "none"
+    dev = tmp_path / "renderD128"
+    dev.touch()
+    assert render.detect_accel("auto", str(dev), 3) == render.Accel("vaapi", str(dev), 3)

@@ -50,6 +50,21 @@ def to_fts_query(user_query: str, prefix: bool = False) -> str | None:
     return " ".join(terms) or None
 
 
+# Words so common that a whole-library search for only these scans millions of rows.
+STOPWORDS = frozenset("""
+a an and are as at be but by do for from go he her him his i if in is it its me my no not of oh
+ok on or our she so that the them then there they this to up us was we what when who why yes you your
+""".split())
+
+
+def too_broad(user_query: str) -> bool:
+    """True for unquoted queries made only of very common words (e.g. "the", "it is")."""
+    if '"' in user_query:
+        return False
+    words = [w.strip("'").lower() for w in _WORD.findall(user_query)]
+    return bool(words) and all(w in STOPWORDS for w in words)
+
+
 def _quote(s: str) -> str:
     return '"' + s.replace('"', '""') + '"'
 

@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
 FROM python:3.13-slim-trixie
 
-# ffmpeg (Debian build includes libass, zimg, libwebp, libx264), gosu for PUID/PGID drop
+# ffmpeg (Debian build includes libass, zimg, libwebp, libx264, VAAPI), gosu for PUID/PGID drop,
+# intel-media-va-driver for GPU decode/scale on Intel Arc / recent iGPUs (pass /dev/dri to use it).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg fontconfig gosu tini \
+ && apt-get install -y --no-install-recommends ffmpeg fontconfig gosu tini intel-media-va-driver \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -19,7 +20,8 @@ ENV CONFIG_DIR=/config \
     TMP_DIR=/tmp/quotegifr \
     PUID=99 \
     PGID=100 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    LIBVA_DRIVER_NAME=iHD
 
 VOLUME ["/config", "/cache"]
 EXPOSE 8080

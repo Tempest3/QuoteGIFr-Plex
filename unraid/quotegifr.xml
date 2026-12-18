@@ -10,7 +10,7 @@
   <Overview>Search the subtitles of your Plex library and turn quotes into short GIFs.</Overview>
   <Category>MediaApp:Video Tools:</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
-  <ExtraParams>--mount type=tmpfs,destination=/tmp/quotegifr,tmpfs-size=536870912</ExtraParams>
+  <ExtraParams>--mount type=tmpfs,destination=/tmp/quotegifr,tmpfs-size=536870912 --device=/dev/dri</ExtraParams>
   <Config Name="Web UI port" Target="8080" Default="8080" Mode="tcp" Type="Port" Display="always" Required="true">8080</Config>
   <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/quotegifr" Mode="rw" Type="Path" Display="always" Required="true" Description="Database, extracted subtitles, session key.">/mnt/user/appdata/quotegifr</Config>
   <Config Name="Render cache" Target="/cache" Default="/mnt/cache/quotegifr-cache" Mode="rw" Type="Path" Display="always" Required="true" Description="Disposable GIF/thumbnail cache, size-capped. Use a cache-pool-only share with the mover disabled.">/mnt/cache/quotegifr-cache</Config>
@@ -22,6 +22,9 @@
   <Config Name="MAX_CLIP_MS" Target="MAX_CLIP_MS" Default="10000" Type="Variable" Display="advanced" Required="false"/>
   <Config Name="RENDER_CONCURRENCY" Target="RENDER_CONCURRENCY" Default="1" Type="Variable" Display="advanced" Required="false"/>
   <Config Name="RENDER_CACHE_MAX_MB" Target="RENDER_CACHE_MAX_MB" Default="2048" Type="Variable" Display="advanced" Required="false"/>
+  <Config Name="HWACCEL" Target="HWACCEL" Default="auto" Type="Variable" Display="advanced" Required="false" Description="auto | vaapi | none. auto uses the GPU in /dev/dri (Intel Arc) for decode and scaling."/>
+  <Config Name="VAAPI_DEVICE" Target="VAAPI_DEVICE" Default="/dev/dri/renderD128" Type="Variable" Display="advanced" Required="false"/>
+  <Config Name="FFMPEG_THREADS" Target="FFMPEG_THREADS" Default="4" Type="Variable" Display="advanced" Required="false" Description="CPU threads per render; leave headroom for Plex."/>
   <Config Name="SUB_LANGS" Target="SUB_LANGS" Default="en" Type="Variable" Display="advanced" Required="false"/>
   <Config Name="PUID" Target="PUID" Default="99" Type="Variable" Display="advanced" Required="false">99</Config>
   <Config Name="PGID" Target="PGID" Default="100" Type="Variable" Display="advanced" Required="false">100</Config>

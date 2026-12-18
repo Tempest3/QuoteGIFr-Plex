@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ label }} · QuoteGIFr{% endblock %}
+{% block content %}
+<p class="back"><a href="javascript:history.back()">← Back to results</a></p>
+<h1 class="clip-title">{{ label }}</h1>
+{% if not m.playable %}<p class="notice">The video file for this title is missing on the server, so it can't be rendered.</p>{% endif %}
+
+<div class="clip" id="clip" data-media="{{ m.rating_key }}" data-start="{{ idx }}" data-end="{{ idx }}" data-max-ms="{{ max_clip_ms }}">
+  <ol class="lines">
+    {% for ln in lines %}
+    <li class="line{% if ln.idx == idx %} selected hit{% endif %}" data-idx="{{ ln.idx }}" data-start-ms="{{ ln.start_ms }}" data-end-ms="{{ ln.end_ms }}">
+      <span class="t">{{ ln.start_ms | ms }}</span>
+      <span class="x">{{ ln.text }}</span>
+    </li>
+    {% endfor %}
+  </ol>
+  <p class="hint">The highlighted line will be clipped (range selection arrives with the scrubber).</p>
+
+  <form class="options" id="render-form">
+    <label>Format
+      <select name="fmt"><option value="gif" selected>GIF</option><option value="mp4">MP4 (smallest)</option><option value="webp">WebP</option></select>
+    </label>
+    <label>Width
+      <select name="width"><option>320</option><option selected>480</option><option>640</option></select>
+    </label>
+    <label>FPS
+      <select name="fps"><option>10</option><option selected>12</option><option>15</option></select>
+    </label>
+    <label class="check"><input type="checkbox" name="burn_captions" checked> Captions</label>
+    <span class="duration" id="duration"></span>
+    <button type="submit" {% if not m.playable %}disabled{% endif %}>Make GIF</button>
+  </form>
+  <div class="status" id="render-status" aria-live="polite"></div>
+</div>
+{% endblock %}
