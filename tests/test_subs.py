@@ -1,0 +1,39 @@
+from quotegifr import subs
+from conftest import SAMPLE_SRT
+
+
+def test_parse_cleans_sdh_html_and_music():
+    lines = subs.parse(SAMPLE_SRT, fmt="srt")
+    assert [ln.text for ln in lines] == [
+        "Where's the remote?",
+        "I'll be back.",
+        "la la la",  # lyrics stay searchable; only the note symbols go
+        "- Hasta la vista.\n- Baby.",
+    ]
+    assert [ln.idx for ln in lines] == [0, 1, 2, 3]
+    assert lines[1].start_ms == 2000 and lines[1].end_ms == 3500
+
+
+def test_parse_keeps_sdh_when_asked():
+    lines = subs.parse(SAMPLE_SRT, fmt="srt", strip_sdh=False)
+    assert "[DOOR SLAMS]\nJOHN: I'll be back." in [ln.text for ln in lines]
+
+
+def test_lf_only_and_cp1252(tmp_path):
+    p = tmp_path / "x.srt"
+    p.write_bytes("1\n00:00:01,000 --> 00:00:02,000\nCaf\xe9 au lait\n".encode("cp1252"))
+    assert subs.load(p)[0].text == "Café au lait"
+
+
+def test_sanitize_caption_blocks_ass_overrides():
+    assert subs.sanitize_caption(r"{\pos(0,0)}hi\N") == "(/pos(0,0))hi/N"
+
+
+def test_clip_ass_shifts_and_clips_times():
+    caps = [subs.Caption(1000, 3000, "a"), subs.Caption(4000, 9000, "b"), subs.Caption(20000, 21000, "gone")]
+    ass = subs.build_clip_ass(caps, clip_start_ms=2000, clip_end_ms=6000, width=480, height=270)
+    events = [ln for ln in ass.splitlines() if ln.startswith("Dialogue:")]
+    assert len(events) == 2
+    assert "0:00:00.00,0:00:01.00" in events[0]
+    assert "0:00:02.00,0:00:04.00" in events[1]
+    assert "PlayResX: 480" in ass

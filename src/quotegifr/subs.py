@@ -1,0 +1,132 @@
+"""Subtitle parsing (SRT/ASS/VTT via pysubs2) and per-clip ASS generation."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import pysubs2
+
+ENCODINGS = ("utf-8-sig", "cp1252", "latin-1")
+
+_SDH_BRACKETS = re.compile(r"\[[^\]]*\]|\([^)]*\)")
+_SPEAKER = re.compile(r"^\s*(?:-\s*)?[A-Z][A-Z0-9 .'\-]{1,30}:\s+")
+_MUSIC = re.compile(r"[♪♫#]+")
+_HTML = re.compile(r"</?[a-zA-Z][^>]*>")
+_SPACES = re.compile(r"[ \t]+")
+
+
+@dataclass(frozen=True)
+class Line:
+    idx: int
+    start_ms: int
+    end_ms: int
+    text: str
+
+
+def clean_text(text: str, strip_sdh: bool = True) -> str:
+    text = _HTML.sub("", text)
+    out = []
+    for row in text.split("\n"):
+        if strip_sdh:
+            row = _SDH_BRACKETS.sub("", row)
+            row = _SPEAKER.sub("", row)
+            row = _MUSIC.sub("", row)
+        row = _SPACES.sub(" ", row).strip()
+        if row in ("", "-"):
+            continue
+        out.append(row)
+    return "\n".join(out)
+
+
+def parse(data: str, fmt: str | None = None, strip_sdh: bool = True) -> list[Line]:
+    """Parse subtitle text into ordered, cleaned lines (idx starts at 0)."""
+    subs = pysubs2.SSAFile.from_string(data, format_=fmt)
+    events = [
+        e for e in subs.events
+        if not e.is_comment and not e.is_drawing and e.end > e.start
+    ]
+    events.sort(key=lambda e: (e.start, e.end))
+    lines: list[Line] = []
+    for e in events:
+        text = clean_text(e.plaintext, strip_sdh=strip_sdh)
+        if not text:
+            continue
+        # Collapse exact duplicates that some ASS files layer for styling.
+        if lines and lines[-1].text == text and lines[-1].start_ms == e.start:
+            continue
+        lines.append(Line(len(lines), int(e.start), int(e.end), text))
+    return lines
+
+
+def read_text(path: Path | str) -> str:
+    raw = Path(path).read_bytes()
+    for enc in ENCODINGS:
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    raise AssertionError("latin-1 never fails")
+
+
+def load(path: Path | str, strip_sdh: bool = True) -> list[Line]:
+    suffix = Path(path).suffix.lower().lstrip(".")
+    fmt = {"srt": "srt", "ass": "ass", "ssa": "ssa", "vtt": "vtt"}.get(suffix)
+    return parse(read_text(path), fmt=fmt, strip_sdh=strip_sdh)
+
+
+# --- clip captions -----------------------------------------------------------
+
+@dataclass(frozen=True)
+class Caption:
+    start_ms: int  # absolute media time
+    end_ms: int
+    text: str
+
+
+def sanitize_caption(text: str, max_len: int = 200) -> str:
+    """Make user text safe for ASS: no override blocks or escape sequences."""
+    text = text.replace("\r", "")[:max_len]
+    text = text.replace("{", "(").replace("}", ")").replace("\\", "/")
+    return "\n".join(r.strip() for r in text.split("\n") if r.strip())
+
+
+def build_clip_ass(
+    captions: list[Caption],
+    clip_start_ms: int,
+    clip_end_ms: int,
+    width: int,
+    height: int,
+    font: str = "Anton",
+) -> str:
+    """ASS file for one clip, timed relative to clip start, sized in output pixels."""
+    subs = pysubs2.SSAFile()
+    subs.info["PlayResX"] = str(width)
+    subs.info["PlayResY"] = str(height)
+    subs.info["WrapStyle"] = "0"
+    subs.info["ScaledBorderAndShadow"] = "yes"
+    size = max(14, round(height * 0.085))
+    subs.styles["Default"] = pysubs2.SSAStyle(
+        fontname=font,
+        fontsize=size,
+        primarycolor=pysubs2.Color(255, 255, 255, 0),
+        outlinecolor=pysubs2.Color(0, 0, 0, 0),
+        backcolor=pysubs2.Color(0, 0, 0, 128),
+        bold=False,
+        outline=max(1.5, size / 14),
+        shadow=0,
+        alignment=pysubs2.Alignment.BOTTOM_CENTER,
+        marginl=round(width * 0.04),
+        marginr=round(width * 0.04),
+        marginv=round(height * 0.04),
+    )
+    dur = clip_end_ms - clip_start_ms
+    for c in captions:
+        start = max(0, c.start_ms - clip_start_ms)
+        end = min(dur, c.end_ms - clip_start_ms)
+        text = sanitize_caption(c.text)
+        if end <= start or not text:
+            continue
+        subs.events.append(pysubs2.SSAEvent(start=start, end=end, text=text.replace("\n", r"\N")))
+    return subs.to_string("ass")

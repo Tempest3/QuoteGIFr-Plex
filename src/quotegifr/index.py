@@ -1,0 +1,132 @@
+"""Subtitle line storage and full-text search (SQLite FTS5)."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from dataclasses import dataclass
+from typing import Iterable
+
+from .subs import Line
+
+# Sentinels wrap matched terms in snippets; templates escape, then turn them into <mark>.
+HL_OPEN, HL_CLOSE = "\x02", "\x03"
+
+_PHRASE = re.compile(r'"([^"]*)"')
+_WORD = re.compile(r"[\w']+", re.UNICODE)
+
+
+def replace_lines(conn: sqlite3.Connection, media_key: int, lines: Iterable[Line]) -> int:
+    with conn:
+        conn.execute("DELETE FROM sub_lines WHERE media_key = ?", (media_key,))
+        cur = conn.executemany(
+            "INSERT INTO sub_lines (media_key, idx, start_ms, end_ms, text) VALUES (?, ?, ?, ?, ?)",
+            ((media_key, ln.idx, ln.start_ms, ln.end_ms, ln.text) for ln in lines),
+        )
+        conn.execute(
+            "UPDATE media SET sub_status = 'indexed', sub_error = NULL, indexed_at = CURRENT_TIMESTAMP,"
+            " updated_at = CURRENT_TIMESTAMP WHERE rating_key = ?",
+            (media_key,),
+        )
+    return cur.rowcount
+
+
+def to_fts_query(user_query: str) -> str | None:
+    """Turn free text into a safe FTS5 query.
+
+    "quoted parts" become phrases; other words are ANDed, and the last bare
+    word gets a prefix match so results appear while typing.
+    """
+    phrases = [p.strip() for p in _PHRASE.findall(user_query) if p.strip()]
+    rest = _PHRASE.sub(" ", user_query)
+    words = [w.strip("'") for w in _WORD.findall(rest)]
+    words = [w for w in words if w]
+    terms = [_quote(p) for p in phrases]
+    for i, w in enumerate(words):
+        term = _quote(w)
+        if i == len(words) - 1 and len(w) >= 2:
+            term += "*"
+        terms.append(term)
+    return " ".join(terms) or None
+
+
+def _quote(s: str) -> str:
+    return '"' + s.replace('"', '""') + '"'
+
+
+@dataclass
+class Hit:
+    media_key: int
+    idx: int
+    start_ms: int
+    end_ms: int
+    text: str
+    snippet: str
+    kind: str
+    title: str
+    year: int | None
+    show_title: str | None
+    season: int | None
+    episode: int | None
+
+    @property
+    def label(self) -> str:
+        if self.kind == "episode":
+            return f"{self.show_title} — S{self.season or 0:02d}E{self.episode or 0:02d} — {self.title}"
+        return f"{self.title} ({self.year})" if self.year else self.title
+
+
+def search(
+    conn: sqlite3.Connection,
+    query: str,
+    *,
+    media_key: int | None = None,
+    show_key: int | None = None,
+    season: int | None = None,
+    library_id: int | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[Hit]:
+    fts = to_fts_query(query)
+    if not fts:
+        return []
+    where = ["sub_fts MATCH ?"]
+    args: list = [fts]
+    for col, val in (("m.rating_key", media_key), ("m.show_key", show_key),
+                     ("m.season", season), ("m.library_id", library_id)):
+        if val is not None:
+            where.append(f"{col} = ?")
+            args.append(val)
+    sql = f"""
+        SELECT l.media_key, l.idx, l.start_ms, l.end_ms, l.text,
+               snippet(sub_fts, 0, '{HL_OPEN}', '{HL_CLOSE}', '…', 16) AS snippet,
+               m.kind, m.title, m.year, m.show_title, m.season, m.episode
+        FROM sub_fts
+        JOIN sub_lines l ON l.id = sub_fts.rowid
+        JOIN media m ON m.rating_key = l.media_key
+        WHERE {' AND '.join(where)}
+        ORDER BY bm25(sub_fts), m.title, l.idx
+        LIMIT ? OFFSET ?
+    """
+    args += [limit, offset]
+    return [Hit(**dict(r)) for r in conn.execute(sql, args)]
+
+
+def context(conn: sqlite3.Connection, media_key: int, idx: int, before: int = 5, after: int = 5) -> list[Line]:
+    """Lines around idx, used by the scrubber."""
+    rows = conn.execute(
+        "SELECT idx, start_ms, end_ms, text FROM sub_lines"
+        " WHERE media_key = ? AND idx BETWEEN ? AND ? ORDER BY idx",
+        (media_key, idx - before, idx + after),
+    )
+    return [Line(**dict(r)) for r in rows]
+
+
+def lines_between(conn: sqlite3.Connection, media_key: int, start_ms: int, end_ms: int) -> list[Line]:
+    """Lines overlapping [start_ms, end_ms), for default clip captions."""
+    rows = conn.execute(
+        "SELECT idx, start_ms, end_ms, text FROM sub_lines"
+        " WHERE media_key = ? AND end_ms > ? AND start_ms < ? ORDER BY idx",
+        (media_key, start_ms, end_ms),
+    )
+    return [Line(**dict(r)) for r in rows]

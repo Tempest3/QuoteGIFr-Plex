@@ -1,0 +1,57 @@
+# QuoteGIFr for Plex
+
+Search the subtitles of every movie and TV episode in your Plex library, pick a quote
+(plus a few lines either side), and turn it into a short GIF, MP4 or WebP with burned-in captions.
+A self-hosted rewrite of the 2019 [QuoteGIFr](https://github.com/Acera-chan/QuoteGIFr) class project.
+
+> **Status:** early development. Milestone 1 (app skeleton, database, subtitle index,
+> ffmpeg renderer) is in place; Plex integration, the scrubber UI and Plex login are next.
+> Do not expose it to the internet until Plex login lands.
+
+## How it works
+
+- **Plex is the catalog.** Items are identified by Plex rating key; file paths come from Plex and
+  are mapped into the container's read-only media mount (`PATH_MAP`).
+- **Subtitles are indexed** into SQLite FTS5. Sidecar `.srt` files (e.g. from Bazarr) are preferred;
+  embedded text tracks are extracted once and cached.
+- **Renders are recipes.** Each GIF is stored as its parameters; the file itself is a size-capped
+  cache that can be regenerated, and can be published to Cloudflare R2 for long-term links.
+- **Clips are capped** at `MAX_CLIP_MS` (default 10 s), enforced server-side.
+
+## Storage
+
+| Mount | Purpose | Suggested Unraid path |
+|---|---|---|
+| `/config` | Database, extracted subtitles, session key | `/mnt/user/appdata/quotegifr` |
+| `/cache` | Rendered GIFs and thumbnails (capped by `RENDER_CACHE_MAX_MB` / `THUMB_CACHE_MAX_MB`) | Cache-pool-only share, mover off, e.g. `/mnt/cache/quotegifr-cache` |
+| `/media` | Your media, **read-only** | Same share Plex uses |
+| `/tmp/quotegifr` | ffmpeg scratch | tmpfs (RAM) |
+
+## Configuration
+
+| Variable | Default | |
+|---|---|---|
+| `PLEX_URL` | | e.g. `http://plex:32400` |
+| `PLEX_TOKEN` | | Server owner's token |
+| `PATH_MAP` | | `plexprefix:containerprefix`, comma-separated, e.g. `/data:/media` |
+| `PUBLIC_URL` | `http://localhost:8080` | External URL; `https://` enables secure cookies |
+| `SESSION_SECRET` | random, saved in `/config` | |
+| `MAX_CLIP_MS` | `10000` | |
+| `RENDER_CONCURRENCY` | `1` | Simultaneous ffmpeg renders |
+| `RENDER_CACHE_MAX_MB` / `RENDER_CACHE_TTL_HOURS` | `2048` / `48` | |
+| `THUMB_CACHE_MAX_MB` | `256` | |
+| `SUB_LANGS` | `en` | Preference order |
+| `PUID` / `PGID` | `99` / `100` | |
+
+An Unraid template is in [`unraid/quotegifr.xml`](unraid/quotegifr.xml).
+
+## Development
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest -q                       # needs ffmpeg on PATH
+CONFIG_DIR=./config .venv/bin/uvicorn --factory quotegifr.main:app --reload
+```
+
+The caption font is [Anton](https://github.com/googlefonts/AntonFont) (SIL Open Font License, see
+`src/quotegifr/fonts/OFL.txt`).
