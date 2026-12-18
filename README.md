@@ -78,5 +78,12 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 CONFIG_DIR=./config .venv/bin/uvicorn --factory quotegifr.main:app --reload
 ```
 
+To run the real image locally against your media (host ffmpeg builds often lack HEVC):
+
+```bash
+podman build -t quotegifr-plex:dev .
+MEDIA_DIR=/path/plex/sees/as/data scripts/dev-container.sh   # reads PLEX_URL/PLEX_TOKEN from .env
+```
+
 The caption font is [Anton](https://github.com/googlefonts/AntonFont) (SIL Open Font License, see
 `src/quotegifr/fonts/OFL.txt`).
