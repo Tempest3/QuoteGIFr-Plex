@@ -51,6 +51,14 @@ def test_render_clip_end_to_end(tmp_path, sample_video, fmt, magic):
         assert head.startswith(magic)
     else:
         assert head[4:8] == b"ftyp"
+    if fmt == "webp":
+        # Older ffmpeg (e.g. Ubuntu 24.04's 6.1) can write but not decode animated WebP.
+        data = out.read_bytes()
+        assert data[8:12] == b"WEBP" and b"ANIM" in data[:64]
+        w = int.from_bytes(data[data.index(b"VP8X") + 12:][:3], "little") + 1
+        h = int.from_bytes(data[data.index(b"VP8X") + 15:][:3], "little") + 1
+        assert (w, h) == (320, 180)
+        return
     info = render.probe(out)
     assert (info.width, info.height) == (320, 180)
     if fmt != "gif":
