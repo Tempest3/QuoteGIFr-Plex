@@ -1,0 +1,8 @@
+# Dev-only image: the app image plus extra VA-API drivers, so a desktop with an AMD GPU
+# (mesa/radeonsi) can test GPU decoding too. Build after `podman build -t quotegifr-plex:dev .`:
+#   podman build -t qgf-dev-image -f scripts/Containerfile.dev .
+# then run scripts/dev-container.sh with IMAGE=qgf-dev-image LIBVA_DRIVER_NAME=radeonsi
+#   VAAPI_DEVICE=/dev/dri/renderD129 (this PC's AMD render node).
+FROM localhost/quotegifr-plex:dev
+RUN apt-get update && apt-get install -y --no-install-recommends mesa-va-drivers vainfo time \
+    && rm -rf /var/lib/apt/lists/*
