@@ -68,6 +68,14 @@ software (and ~69 with a naive filter order).
 
 An Unraid template is in [`unraid/quotegifr.xml`](unraid/quotegifr.xml).
 
+## Known limitations
+
+- **Dolby Vision profile 5** (common in streaming WEB-DLs labelled just "DV", with no HDR10) is
+  not supported: these files have no HDR10 base layer, and clips come out with a green or purple
+  tint. The editor warns when a title is one of these. HDR10, HDR10+, HLG and Dolby Vision
+  profiles 7 and 8 (which carry an HDR10 base layer) are tone-mapped correctly. Supporting
+  profile 5 would mean ffmpeg's `libplacebo` filter with Vulkan; it isn't planned for now.
+
 ## Command line
 
 Inside the container (`docker exec -it quotegifr quotegifr ...`) or a dev venv:

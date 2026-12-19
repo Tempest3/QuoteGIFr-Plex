@@ -250,3 +250,29 @@ def test_static_assets_are_versioned(tmp_path):
         js = re.search(r'src="[^"]*/static/app\.js\?v=([0-9a-f]{10})"', html)
         assert css and js and css.group(1) != js.group(1)
         assert client.get("/static/style.css?v=" + css.group(1)).status_code == 200
+
+
+def test_editor_warns_about_dolby_vision_profile_5(tmp_path, monkeypatch):
+    from pathlib import Path
+    from quotegifr import jobs, render, web
+    app, s = _app(tmp_path, dev_auth_bypass=True)
+    _seed(s)
+    web._video_notes.clear()
+    probes = []
+    monkeypatch.setattr(jobs, "resolve_source", lambda conn, settings, key: ({"file_size": 1}, Path("/x.mkv")))
+
+    def fake_probe(path):
+        probes.append(path)
+        return render.VideoInfo(width=3840, height=2160, sar=1.0, hdr=True, duration_ms=6000, dv_profile=5)
+    monkeypatch.setattr(render, "probe", fake_probe)
+    with TestClient(app) as client:
+        assert 'id="video-note" hidden' in client.get("/clip/1/0").text
+        r = client.get("/api/media/1/video-notes").json()
+        assert "Dolby Vision profile 5" in r["warning"]
+        client.get("/api/media/1/video-notes")
+        assert len(probes) == 1  # cached
+
+        monkeypatch.setattr(render, "probe", lambda p: render.VideoInfo(
+            width=3840, height=2160, sar=1.0, hdr=True, duration_ms=6000, transfer="smpte2084", dv_profile=8))
+        web._video_notes.clear()
+        assert client.get("/api/media/1/video-notes").json() == {"warning": None}

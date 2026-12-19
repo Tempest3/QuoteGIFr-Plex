@@ -131,6 +131,14 @@ def probe(path: Path | str) -> VideoInfo:
 HDR_TRANSFERS = ("smpte2084", "arib-std-b67")
 
 
+def colour_warning(info: VideoInfo) -> str | None:
+    """A known colour problem with this source, in words for the editor, or None."""
+    if info.dv_profile == 5:
+        return ("This video is Dolby Vision profile 5, which QuoteGIFr can't convert correctly: "
+                "clips will have a green or purple tint.")
+    return None
+
+
 @dataclass(frozen=True)
 class Accel:
     """How ffmpeg decodes and scales. kind='vaapi' uses the GPU (Intel Arc/iGPU, AMD)."""
@@ -285,7 +293,7 @@ async def render_clip(
     info = await asyncio.to_thread(probe, src)
     recipe.check_limits(max_clip_ms, info.duration_ms)
     if info.dv_profile == 5:
-        log.warning("%s is Dolby Vision profile 5 (no HDR10 base layer); colours may be off", src.name)
+        log.warning("%s is Dolby Vision profile 5 (no HDR10 base layer); colours will be off", src.name)
     work_dir.mkdir(parents=True, exist_ok=True)
     ass_path = None
     if recipe.burn_captions and recipe.captions:

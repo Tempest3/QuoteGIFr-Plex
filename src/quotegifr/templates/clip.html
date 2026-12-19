@@ -4,6 +4,7 @@
 {% block content %}
 <h1 class="clip-title">{{ label }}</h1>
 {% if not m.playable %}<p class="notice">Can't make clips of this title: {{ m.video_problem or "the video file is missing on the server" }}.</p>{% endif %}
+<p class="notice" id="video-note" hidden></p>
 
 <div class="editor" id="editor"
      data-media="{{ m.rating_key }}" data-duration="{{ m.duration_ms or 0 }}"

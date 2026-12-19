@@ -8,6 +8,7 @@ import hmac
 import json
 import shutil
 import sqlite3
+import subprocess
 from typing import Iterator
 
 import httpx
@@ -203,6 +204,34 @@ def api_lines(media_key: int, start: int = Query(ge=0), end: int = Query(ge=0),
 
 
 FRAME_WIDTHS = (160, 320)
+_video_notes: dict[tuple[int, int | None], str | None] = {}  # (media_key, file_size) -> warning
+
+
+@router.get("/api/media/{media_key}/video-notes")
+async def api_video_notes(media_key: int, request: Request, user=Depends(require_user)):
+    """Known problems with this title's video that the editor should mention (e.g. Dolby Vision profile 5)."""
+    settings: Settings = request.app.state.settings
+
+    def lookup():
+        conn = db.connect(settings.db_path)
+        try:
+            return jobs.resolve_source(conn, settings, media_key)
+        finally:
+            conn.close()
+    try:
+        m, src = await asyncio.to_thread(lookup)
+    except FileNotFoundError:
+        return {"warning": None}  # the page already says the title can't be clipped
+    key = (media_key, m["file_size"])
+    if key not in _video_notes:
+        try:
+            info = await asyncio.to_thread(render.probe, src)
+        except (render.RenderError, OSError, subprocess.TimeoutExpired):
+            return {"warning": None}  # not cached: try again next time
+        if len(_video_notes) > 1000:
+            _video_notes.clear()
+        _video_notes[key] = render.colour_warning(info)
+    return {"warning": _video_notes[key]}
 
 
 @router.get("/api/media/{media_key}/frame")

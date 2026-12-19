@@ -131,6 +131,12 @@ function initEditor() {
   const windowMs = Number(ed.dataset.windowMs);
   const durationMs = Number(ed.dataset.duration) || Infinity;
   const init = JSON.parse(ed.dataset.init);
+  const note = $("#video-note");
+  if (note) {
+    getJSON(`/api/media/${mediaKey}/video-notes`).then((r) => {
+      if (r.warning) { note.textContent = r.warning; note.hidden = false; }
+    }).catch(() => {});
+  }
   const list = $("#lines");
   const form = $("#render-form");
   const status = $("#render-status");
