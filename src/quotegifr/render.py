@@ -28,6 +28,10 @@ class RenderError(RuntimeError):
     pass
 
 
+class RenderTimeout(RenderError):
+    """ffmpeg ran past its time limit."""
+
+
 class CaptionIn(BaseModel):
     start_ms: int = Field(ge=0)
     end_ms: int = Field(ge=0)
@@ -251,7 +255,7 @@ async def _run(cmd: list[str], timeout_s: int) -> None:
     except TimeoutError:
         proc.kill()
         await proc.wait()
-        raise RenderError(f"ffmpeg timed out after {timeout_s}s")
+        raise RenderTimeout(f"reading the video took longer than {timeout_s}s; the file may be damaged or very slow to seek")
     if proc.returncode != 0:
         raise RenderError(f"ffmpeg failed: {err.decode(errors='replace').strip()[-800:]}")
 
@@ -262,6 +266,8 @@ async def _run_with_fallback(make_cmd, accel: Accel, timeout_s: int) -> Accel:
     try:
         await _run(make_cmd(accel), timeout_s)
         return accel
+    except RenderTimeout:
+        raise  # slow I/O, not a GPU problem: retrying in software would only double the wait
     except RenderError as e:
         if accel.kind == "none":
             raise
@@ -295,7 +301,7 @@ async def render_clip(
     return out.stat().st_size
 
 
-async def thumbnail(src: Path, t_ms: int, width: int, out: Path, timeout_s: int = 30,
+async def thumbnail(src: Path, t_ms: int, width: int, out: Path, timeout_s: int = 20,
                     accel: Accel = SOFTWARE) -> None:
     info = await asyncio.to_thread(probe, src)
     tmp = out.with_suffix(".part.jpg")

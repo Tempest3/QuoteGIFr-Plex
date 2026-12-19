@@ -51,7 +51,7 @@ def build_recipe(conn: sqlite3.Connection, req: ClipRequest, max_clip_ms: int) -
     if m is None:
         raise ValueError("unknown title")
     if not m["playable"]:
-        raise ValueError("this title's video file is missing or empty on the server")
+        raise ValueError("can't make clips of this title: " + (m["video_problem"] or "the video file is missing on the server"))
     if req.end_idx < req.start_idx:
         raise ValueError("end line is before start line")
     if req.end_idx - req.start_idx > 40:
@@ -99,6 +99,8 @@ def resolve_source(conn: sqlite3.Connection, settings: Settings, media_key: int)
     m = catalog.media(conn, media_key)
     if m is None or not m["file_path"]:
         raise FileNotFoundError("this title is no longer in the Plex library")
+    if not m["playable"]:
+        raise FileNotFoundError(m["video_problem"] or "the video file is missing on the server")
     src = Path(settings.paths.to_local(m["file_path"]))
     if not src.exists():
         raise FileNotFoundError("video file not found on the server")

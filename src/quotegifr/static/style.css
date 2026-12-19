@@ -164,3 +164,6 @@ table.users { width: 100%; border-collapse: collapse; }
 .transcript a { display: grid; grid-template-columns: 5.5rem 1fr; padding: .35rem .6rem; border-radius: 4px; color: var(--fg); text-decoration: none; white-space: pre-line; }
 .transcript a:hover { background: #1d2027; }
 .transcript a[aria-disabled] { pointer-events: none; opacity: .5; }
+
+.frame img.failed { opacity: .25; }
+.frame figcaption { overflow-wrap: anywhere; }

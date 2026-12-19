@@ -76,6 +76,7 @@ def search_page(
 
 
 TRANSCRIPT_LINES = 400
+PREVIEW_TIMEOUT_S = 45  # 320px previews normally take ~1 s; anything near this means a bad file
 
 
 def _browse(conn: sqlite3.Connection, scope: catalog.Scope, tab: str, full: bool) -> dict:
@@ -227,6 +228,8 @@ async def api_frame(media_key: int, request: Request, t: int = Query(ge=0), w: i
             raise HTTPException(422, "past the end of the video")
         out.parent.mkdir(parents=True, exist_ok=True)
         async with request.app.state.preview_sem:
+            if await request.is_disconnected():  # the user moved on while this waited its turn
+                raise HTTPException(499, "client went away")
             if not out.exists():
                 try:
                     await render.thumbnail(src, t, w, out, accel=request.app.state.render_queue.accel)
@@ -306,10 +309,13 @@ async def api_preview(body: RenderIn, request: Request, user=Depends(require_use
     out = settings.thumbs_dir / "previews" / f"{key}.mp4"
     if not out.exists():
         async with request.app.state.preview_sem:
+            if await request.is_disconnected():
+                raise HTTPException(499, "client went away")
             if not out.exists():
                 try:
                     await render.render_clip(src, recipe, out, settings.tmp_dir / f"p-{key}", settings.fonts_dir,
-                                             max_clip_ms=settings.max_clip_ms, timeout_s=settings.render_timeout_s,
+                                             max_clip_ms=settings.max_clip_ms,
+                                             timeout_s=min(settings.render_timeout_s, PREVIEW_TIMEOUT_S),
                                              accel=request.app.state.render_queue.accel)
                 except (render.RenderError, ValueError) as e:
                     raise HTTPException(500, str(e)[:300])

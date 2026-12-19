@@ -224,3 +224,19 @@ def test_browse_grids_and_transcript(tmp_path):
         # the artwork proxy refuses unknown keys and sizes without contacting Plex
         assert client.get("/art/999999/poster.jpg").status_code == 404
         assert client.get("/art/12/huge.jpg").status_code == 404
+
+
+def test_unusable_video_is_refused_with_reason(tmp_path):
+    app, s = _app(tmp_path, dev_auth_bypass=True)
+    _seed(s)
+    c = db.connect(s.db_path)
+    with c:
+        c.execute("UPDATE media SET playable = 0, video_problem = 'the video file is incomplete (only 61% of it is on the server)'"
+                  " WHERE rating_key = 1")
+    with TestClient(app) as client:
+        r = client.get("/api/media/1/frame", params={"t": 1000})
+        assert r.status_code == 404 and "incomplete (only 61%" in r.json()["detail"]
+        assert "incomplete (only 61%" in client.get("/clip/1/0").text
+        assert "incomplete (only 61%" in client.get("/?movie=1").text
+        r = client.post("/api/previews", json={"media_key": 1, "start_idx": 0, "end_idx": 0})
+        assert r.status_code in (404, 422) and "incomplete" in r.json()["detail"]

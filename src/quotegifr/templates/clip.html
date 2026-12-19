@@ -3,7 +3,7 @@
 {% block nav %}{% include "_nav.html" %}{% endblock %}
 {% block content %}
 <h1 class="clip-title">{{ label }}</h1>
-{% if not m.playable %}<p class="notice">The video file for this title is missing on the server, so it can't be rendered.</p>{% endif %}
+{% if not m.playable %}<p class="notice">Can't make clips of this title: {{ m.video_problem or "the video file is missing on the server" }}.</p>{% endif %}
 
 <div class="editor" id="editor"
      data-media="{{ m.rating_key }}" data-duration="{{ m.duration_ms or 0 }}"

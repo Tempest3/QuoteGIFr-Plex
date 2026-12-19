@@ -44,7 +44,7 @@
       <a href="/?show={{ scope.show }}&season={{ scope.season }}&episode={{ it.key }}#browse">
         <img src="/art/{{ it.key }}/still.jpg" alt="" loading="{{ 'eager' if loop.index <= 18 else 'lazy' }}" decoding="async" width="400" height="225">
         <span class="cap"><span class="epno">{{ it.episode or "–" }}</span> {{ it.title }}</span>
-        {% if not it.searchable %}<span class="sub">no subtitles</span>{% elif not it.playable %}<span class="sub">video missing</span>{% endif %}
+        {% if not it.searchable %}<span class="sub">no subtitles</span>{% elif not it.playable %}<span class="sub">video unusable</span>{% endif %}
       </a>
     </li>
     {% endfor %}
@@ -61,7 +61,7 @@
       {% else %}
         <p class="muted">No subtitles for this {{ m.kind }}, so it can't be clipped yet.</p>
       {% endif %}
-      {% if not m.playable %}<p class="notice">The video file for this {{ m.kind }} is missing or empty on the server.</p>{% endif %}
+      {% if not m.playable %}<p class="notice">Can't make clips of this {{ m.kind }}: {{ m.video_problem or "the video file is missing on the server" }}.</p>{% endif %}
     </div>
   </div>
   {% if b.lines %}

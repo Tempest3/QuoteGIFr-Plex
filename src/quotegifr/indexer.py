@@ -15,7 +15,7 @@ from datetime import datetime, time as dtime
 from pathlib import Path
 from typing import Callable
 
-from . import index, subs
+from . import media_check, index, subs
 from .config import Settings
 from .pathmap import UnmappedPathError
 from .plex import EXTRACT_FORMAT, Item, PlexClient, choose_subtitle, describe_unusable
@@ -81,7 +81,7 @@ def sync_library(
                     item = Item.from_metadata(md, sid)
                     if item.kind not in ("movie", "episode"):
                         continue
-                    res = _upsert(conn, item, langs, existed=item.rating_key in known)
+                    res = _upsert(conn, item, langs, existed=item.rating_key in known, settings=settings)
                     st.fetched += 1
                     st.added += res == "added"
                     st.changed += res == "changed"
@@ -105,18 +105,37 @@ def sync_library(
     return st
 
 
-def _upsert(conn: sqlite3.Connection, item: Item, langs: list[str], existed: bool) -> str:
+def _video_problem(settings: Settings | None, item: Item) -> str | None:
+    if not item.file_path or not (item.file_size or 0) > 0:
+        return "the video file is missing or empty on the server"
+    if settings is None:
+        return None
+    try:
+        local = Path(settings.paths.to_local(item.file_path))
+    except UnmappedPathError:
+        return None
+    try:
+        if not local.exists():
+            return None  # media not mounted here (e.g. a CLI run elsewhere): don't guess
+    except OSError:
+        return None  # e.g. a name the filesystem can't represent; never fail a sync over this check
+    return media_check.check_video(local)
+
+
+def _upsert(conn: sqlite3.Connection, item: Item, langs: list[str], existed: bool,
+            settings: Settings | None = None) -> str:
     choice = choose_subtitle(item.streams, langs)
     prev = conn.execute(
         "SELECT sub_stream_id, sub_status FROM media WHERE rating_key = ?", (item.rating_key,)
     ).fetchone()
-    playable = 1 if item.file_path and (item.file_size or 0) > 0 else 0
+    problem = _video_problem(settings, item)
+    playable = 0 if problem else 1
     cols = dict(
         kind=item.kind, library_id=item.library_id, title=item.title, year=item.year,
         show_key=item.show_key, show_title=item.show_title, season_key=item.season_key,
         season=item.season, episode=item.episode,
         file_path=item.file_path, file_size=item.file_size, duration_ms=item.duration_ms,
-        playable=playable, plex_updated_at=item.updated_at,
+        playable=playable, video_problem=problem, plex_updated_at=item.updated_at,
     )
     if choice is None:
         cols.update(sub_source=None, sub_stream_id=None, sub_stream_index=None, sub_codec=None,

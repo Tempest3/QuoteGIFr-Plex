@@ -219,12 +219,30 @@ function initEditor() {
 
   // Frame previews: fetched only when a handle settles, never while dragging (CPU budget).
   const frameImgs = { in: $("#frame-in"), out: $("#frame-out") };
+  const frameCtl = { in: null, out: null };
   function fetchFrame(which) {
     const t = which === "in" ? state.inMs : Math.max(0, state.outMs - 42);
     const img = frameImgs[which];
+    const cap = img.parentElement.querySelector("figcaption");
+    cap.dataset.label ??= cap.textContent;
+    frameCtl[which]?.abort();
+    const ctl = (frameCtl[which] = new AbortController());
     img.classList.add("loading");
-    img.onload = img.onerror = () => img.classList.remove("loading");
-    img.src = `/api/media/${mediaKey}/frame?t=${t}&w=320`;
+    img.classList.remove("failed");
+    cap.textContent = cap.dataset.label;
+    fetch(`/api/media/${mediaKey}/frame?t=${t}&w=320`, { signal: ctl.signal })
+      .then(async (r) => {
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+        const old = img.src;
+        img.src = URL.createObjectURL(await r.blob());
+        if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+      })
+      .catch((err) => {
+        if (err.name === "AbortError") return;
+        img.classList.add("failed");
+        cap.textContent = `${cap.dataset.label}: ${err.message}`;
+      })
+      .finally(() => { if (frameCtl[which] === ctl) img.classList.remove("loading"); });
   }
   const fetchers = { in: debounce(() => fetchFrame("in"), 250), out: debounce(() => fetchFrame("out"), 250) };
   function loadFrames(which) {
