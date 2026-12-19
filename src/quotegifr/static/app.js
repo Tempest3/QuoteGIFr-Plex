@@ -357,27 +357,42 @@ function initResult() {
 
 const linkOf = (b) => (b.dataset.target ? $(b.dataset.target).value : b.dataset.url);
 
+function flash(b, text) {
+  b.dataset.label ??= b.textContent;
+  b.textContent = text;
+  clearTimeout(b._reset);
+  b._reset = setTimeout(() => { b.textContent = b.dataset.label; }, 2000);
+}
+
+async function copyLink(b, doneText) {
+  const url = linkOf(b);
+  if (b.dataset.target) $(b.dataset.target).select();
+  try { await navigator.clipboard.writeText(url); }
+  catch { prompt("Copy this link:", url); return; }
+  flash(b, doneText);
+}
+
 document.addEventListener("click", async (e) => {
   const sel = e.target.closest('[data-action="select-all"]');
   if (sel) { sel.select(); return; }
   const share = e.target.closest('[data-action="share"]');
   if (share) {
-    try { await navigator.share({ url: linkOf(share), title: share.dataset.title || "QuoteGIFr" }); }
-    catch { /* dismissed */ }
+    try {
+      await navigator.share({ url: linkOf(share), title: share.dataset.title || "QuoteGIFr" });
+    } catch (err) {
+      // AbortError = the user closed the share sheet. Anything else (e.g. desktop Linux, where the
+      // browser offers navigator.share but has no share sheet): copy instead, so the button always works.
+      if (err?.name !== "AbortError") await copyLink(share, "Link copied");
+    }
     return;
   }
   const b = e.target.closest('[data-action="copy"]');
-  if (!b) return;
-  const url = linkOf(b);
-  if (b.dataset.target) $(b.dataset.target).select();
-  try { await navigator.clipboard.writeText(url); }
-  catch { prompt("Copy this link:", url); return; }
-  b.dataset.label ??= b.textContent;
-  b.textContent = "Copied!";
-  clearTimeout(b._reset);
-  b._reset = setTimeout(() => { b.textContent = b.dataset.label; }, 2000);
+  if (b) await copyLink(b, "Copied!");
 });
-if (navigator.share) for (const b of document.querySelectorAll('[data-action="share"]')) b.hidden = false;
+// Share sheets are a phone/tablet thing; on computers the Copy button covers it.
+if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+  for (const b of document.querySelectorAll('[data-action="share"]')) b.hidden = false;
+}
 
 // ---- navigation: "Back to results" returns to the last search in this tab
 function initNav() {
