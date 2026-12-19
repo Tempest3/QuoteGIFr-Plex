@@ -1,10 +1,16 @@
 {% extends "base.html" %}
 {% block title %}Admin · QuoteGIFr{% endblock %}
 {% block nav %}<nav class="nav"><a href="/">New search</a></nav>{% endblock %}
+{% macro sort_headers(headers) -%}
+  {%- for h in headers -%}
+    <th{% if h.active %} class="sorted" aria-sort="{{ 'ascending' if h.arrow == '▲' else 'descending' }}"{% endif %}>
+      <a href="{{ h.href }}">{{ h.label }}{% if h.active %} <span class="sort-arrow" aria-hidden="true">{{ h.arrow }}</span> <span class="sort-hint">{{ h.hint }}</span>{% endif %}</a></th>
+  {%- endfor -%}
+{%- endmacro %}
 {% block content %}
-<h1>Users</h1>
+<h1 id="users">Users</h1>
 <table class="users">
-  <thead><tr><th>User</th><th>Status</th><th>Can see</th><th>Clips</th><th>Last sign-in</th><th></th></tr></thead>
+  <thead><tr>{{ sort_headers(user_headers) }}<th></th></tr></thead>
   <tbody>
   {% for u in users %}
     {% set locked = u.plex_id == me.plex_id or u.plex_id == owner_id %}
@@ -39,15 +45,16 @@
   {% if r2.enabled %}Published to R2 ({{ r2.base }}): {{ r2.count }} clip{{ "s" if r2.count != 1 }},
     {{ "%.1f" | format(r2.bytes / 1e6) }} MB of {{ "%.0f" | format(r2.max_bytes / 1e9) }} GB allowed. When it's full, the clips viewed longest ago (or never viewed and made longest ago) are taken off R2 and made again if someone opens them.
   {% else %}R2 publishing is off (set the R2_* variables); clips are served from this server's cache.{% endif %}
+  {% if clip_total > clips_shown %}Showing the first {{ clips_shown }} of {{ clip_total }} in this order.{% endif %}
 </p>
 <table class="users clips">
-  <thead><tr><th>Clip</th><th>By</th><th>Size</th><th>Views</th><th>Where</th><th>Made</th><th></th></tr></thead>
+  <thead><tr>{{ sort_headers(clip_headers) }}<th></th></tr></thead>
   <tbody>
   {% for c in clips %}
     <tr>
       <td><a href="/r/{{ c.id }}">{{ c.label }}</a> <span class="muted">{{ c.fmt }}</span></td>
       <td>{{ c.username or "—" }}</td>
-      <td>{{ "%.1f MB" | format(c.bytes / 1e6) if c.bytes else "—" }}</td>
+      <td class="nowrap">{{ "%.1f MB" | format(c.bytes / 1e6) if c.bytes else "—" }}</td>
       <td{% if c.last_hit_at %} title="last viewed {{ c.last_hit_at }} UTC"{% endif %}>{{ c.hit_count }}</td>
       <td>{% if c.published_url %}R2{% elif c.r2_evicted_at %}<span class="muted" title="Taken off R2 on {{ c.r2_evicted_at }} to make room; it is made again when someone opens it">off R2</span>{% elif c.status != "done" %}{{ c.status }}{% else %}<span title="{{ c.publish_error or '' }}">local{% if c.publish_error %} ⚠{% endif %}</span>{% endif %}</td>
       <td>{{ c.created_at }}</td>

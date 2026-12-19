@@ -1,3 +1,4 @@
+import re
 import datetime as dt
 import time
 
@@ -242,3 +243,31 @@ def test_hit_endpoint_is_off_without_a_key(tmp_path):
     _, rid = _done_render(s)
     with TestClient(app) as client:
         assert client.post(f"/api/hits/{rid}", headers={"x-hit-key": ""}).status_code == 403
+
+
+def test_admin_tables_sort_by_clicked_column(tmp_path):
+    app, s = _app(tmp_path, dev_auth_bypass=True)
+    _seed(s)
+    c, a = _done_render(s, "a" * 32, size=1000)
+    _, b = _done_render(s, "b" * 32, size=3000)
+    with c:
+        c.execute("UPDATE renders SET hit_count = 9, created_at = '2026-01-01' WHERE id = ?", (a,))
+        c.execute("UPDATE renders SET hit_count = 2, created_at = '2026-06-01' WHERE id = ?", (b,))
+        c.execute("INSERT INTO users (plex_id, username, status) VALUES (7, 'zed', 'approved'), (8, 'amy', 'pending')")
+    order = lambda html: [m for m in re.findall(r'href="/r/([ab]{32})"', html)]
+    with TestClient(app) as client:
+        page = client.get("/admin").text  # default: newest first
+        assert order(page) == [b, a]
+        assert re.search(r'<th class="sorted" aria-sort="descending">\s*<a href="[^"]*csort=made&amp;cdir=asc#clips">Made', page)
+        assert "newest first" in page
+        page = client.get("/admin?csort=views&cdir=desc").text
+        assert order(page) == [a, b] and "most first" in page
+        assert order(client.get("/admin?csort=size&cdir=asc").text) == [a, b]
+        assert order(client.get("/admin?csort=size&cdir=desc").text) == [b, a]
+        # users: default pending first; by name A-Z puts amy before zed
+        assert client.get("/admin").text.index("amy") < client.get("/admin").text.index("zed")
+        page = client.get("/admin?usort=user&udir=desc").text
+        assert page.index(">zed") < page.index(">amy") and "Z–A" in page
+        # anything unknown falls back to the defaults (the SQL only ever uses the fixed column list)
+        page = client.get("/admin?csort=r.id;DROP%20TABLE%20renders&cdir=sideways").text
+        assert order(page) == [b, a]

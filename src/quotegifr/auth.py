@@ -292,12 +292,59 @@ def logout(request: Request):
 
 # --- admin -----------------------------------------------------------------------------------
 
+# Sortable admin tables: column key -> (label, SQL ORDER BY with {d} for the direction, default
+# direction, hints shown for (asc, desc)). Clicking a header sorts by it; clicking again flips it.
+A_Z, NEWEST = ("A–Z", "Z–A"), ("oldest first", "newest first")
+USER_COLUMNS = {
+    "user": ("User", "u.username COLLATE NOCASE {d}", "asc", A_Z),
+    "status": ("Status", "CASE u.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END {d}", "asc",
+               ("pending first", "denied first")),
+    "access": ("Can see", "CASE WHEN u.is_admin THEN '' ELSE COALESCE(u.access_summary, '~') END COLLATE NOCASE {d}",
+               "asc", A_Z),
+    "clips": ("Clips", "renders {d}", "desc", ("fewest first", "most first")),
+    "login": ("Last sign-in", "u.last_login_at {d}", "desc", NEWEST),
+}
+CLIP_COLUMNS = {
+    "clip": ("Clip", "COALESCE(m.show_title, m.title) COLLATE NOCASE {d}, m.season {d}, m.episode {d}", "asc", A_Z),
+    "by": ("By", "u.username COLLATE NOCASE {d}", "asc", A_Z),
+    "size": ("Size", "r.bytes {d}", "desc", ("smallest first", "largest first")),
+    "views": ("Views", "r.hit_count {d}", "desc", ("fewest first", "most first")),
+    "where": ("Where", "CASE WHEN r.published_url IS NOT NULL THEN 0 WHEN r.r2_evicted_at IS NOT NULL THEN 1"
+              " WHEN r.status = 'done' THEN 2 ELSE 3 END {d}", "asc", ("R2 first", "local first")),
+    "made": ("Made", "r.created_at {d}", "desc", NEWEST),
+}
+CLIPS_SHOWN = 50
+
+
+def _sort_choice(columns: dict, key: str | None, direction: str | None, default: str) -> tuple[str, str]:
+    key = key if key in columns else default
+    direction = direction if direction in ("asc", "desc") else columns[key][2]
+    return key, direction
+
+
+def _sort_headers(columns: dict, current: tuple[str, str], prefix: str, other: dict[str, str], anchor: str) -> list[dict]:
+    """Header links for one table; `other` keeps the other table's sort in the URL."""
+    out = []
+    for key, (label, _sql, default, hints) in columns.items():
+        active = key == current[0]
+        direction = ("desc" if current[1] == "asc" else "asc") if active else default
+        params = dict(other) | {f"{prefix}sort": key, f"{prefix}dir": direction}
+        out.append({"label": label, "active": active,
+                    "href": "/admin?" + "&".join(f"{k}={v}" for k, v in params.items()) + anchor,
+                    "arrow": ("▲" if current[1] == "asc" else "▼") if active else "",
+                    "hint": hints[current[1] == "desc"] if active else ""})
+    return out
+
+
 @router.get("/admin", response_class=HTMLResponse)
-def admin_page(request: Request, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def admin_page(request: Request, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db),
+               usort: str | None = None, udir: str | None = None, csort: str | None = None, cdir: str | None = None):
+    us = _sort_choice(USER_COLUMNS, usort, udir, "status")
+    cs = _sort_choice(CLIP_COLUMNS, csort, cdir, "made")
+    user_order = USER_COLUMNS[us[0]][1].format(d=us[1].upper())
     users = conn.execute(
         "SELECT u.*, (SELECT COUNT(*) FROM renders r WHERE r.user_id = u.plex_id) AS renders"
-        " FROM users u ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,"
-        " u.username COLLATE NOCASE"
+        f" FROM users u ORDER BY {user_order}, u.username COLLATE NOCASE"
     ).fetchall()
     stats = indexer.library_stats(conn)
     settings: Settings = request.app.state.settings
@@ -306,14 +353,18 @@ def admin_page(request: Request, admin: dict = Depends(require_admin), conn: sql
         " r.hit_count, r.last_hit_at,"
         " json_extract(r.recipe_json, '$.fmt') AS fmt, u.username, m.kind, m.title, m.year, m.show_title,"
         " m.season, m.episode FROM renders r LEFT JOIN users u ON u.plex_id = r.user_id"
-        " LEFT JOIN media m ON m.rating_key = r.media_key ORDER BY r.created_at DESC LIMIT 50"
+        " LEFT JOIN media m ON m.rating_key = r.media_key"
+        f" ORDER BY {CLIP_COLUMNS[cs[0]][1].format(d=cs[1].upper())}, r.created_at DESC LIMIT ?", (CLIPS_SHOWN,)
     ).fetchall()
+    clip_total = conn.execute("SELECT COUNT(*) FROM renders").fetchone()[0]
     clips = [dict(c, label=catalog.label(c) if c["kind"] else "(no longer in library)") for c in clips]
     r2 = publish.usage(conn) | {"enabled": settings.r2_enabled, "max_bytes": settings.r2_max_gb * 1e9,
                                 "base": settings.r2_public_base_url}
     return _templates(request).TemplateResponse(request, "admin.html", {
         "users": users, "me": admin, "stats": stats, "clips": clips, "r2": r2,
-        "owner_id": _owner_id_or_none(request),
+        "owner_id": _owner_id_or_none(request), "clip_total": clip_total, "clips_shown": CLIPS_SHOWN,
+        "user_headers": _sort_headers(USER_COLUMNS, us, "u", {"csort": cs[0], "cdir": cs[1]}, "#users"),
+        "clip_headers": _sort_headers(CLIP_COLUMNS, cs, "c", {"usort": us[0], "udir": us[1]}, "#clips"),
     })
 
 
