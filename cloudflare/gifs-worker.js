@@ -34,10 +34,20 @@ export default {
     const counts = request.method === "GET" && url.searchParams.get("from") !== "page"
       && (!ranged || /^bytes=0-/.test(range));
     const count = () => {
-      if (counts && env.HIT_KEY) {
-        ctx.waitUntil(fetch(`${app}/api/hits/${id}`, { method: "POST", headers: { "x-hit-key": env.HIT_KEY } })
-          .catch(() => {}));
+      if (!counts) return;
+      if (!env.HIT_KEY) {
+        console.log("view not counted: the HIT_KEY secret isn't set on this Worker");
+        return;
       }
+      ctx.waitUntil(fetch(`${app}/api/hits/${id}`, { method: "POST", headers: { "x-hit-key": env.HIT_KEY.trim() } })
+        .then((r) => {
+          if (r.status !== 204) {
+            const why = { 403: " (HIT_KEY differs from the container's, or the container has none)",
+                          404: " (the app doesn't know this clip)" }[r.status] || "";
+            console.log(`view of ${id} not counted: app answered HTTP ${r.status}${why}`);
+          }
+        })
+        .catch((e) => console.log(`view of ${id} not counted: ${e}`)));
     };
     const cache = caches.default;
     const cacheKey = new Request(`${url.origin}${url.pathname}`, { method: "GET" });
