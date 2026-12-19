@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import hashlib
 import contextlib
 import logging
 import shutil
@@ -34,6 +36,13 @@ def highlight(snippet: str) -> Markup:
     """Escape subtitle text, then turn FTS sentinels into <mark> tags."""
     safe = str(escape(snippet))
     return Markup(safe.replace(HL_OPEN, "<mark>").replace(HL_CLOSE, "</mark>"))
+
+
+@functools.cache
+def asset_version(name: str) -> str:
+    """Short content hash of a static file. Appended as ?v=... so a new release changes the URL
+    and Cloudflare and browsers can't keep serving an old stylesheet or script."""
+    return hashlib.sha256((PKG / "static" / name).read_bytes()).hexdigest()[:10]
 
 
 def fmt_ms(ms: int) -> str:
@@ -162,6 +171,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     templates.env.filters["highlight"] = highlight
     templates.env.filters["ms"] = fmt_ms
+    templates.env.globals["asset_version"] = asset_version
     app.state.templates = templates
 
     @app.get("/healthz")

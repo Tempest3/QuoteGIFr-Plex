@@ -240,3 +240,13 @@ def test_unusable_video_is_refused_with_reason(tmp_path):
         assert "incomplete (only 61%" in client.get("/?movie=1").text
         r = client.post("/api/previews", json={"media_key": 1, "start_idx": 0, "end_idx": 0})
         assert r.status_code in (404, 422) and "incomplete" in r.json()["detail"]
+
+
+def test_static_assets_are_versioned(tmp_path):
+    app, s = _app(tmp_path)
+    with TestClient(app) as client:
+        html = client.get("/login").text
+        css = re.search(r'href="[^"]*/static/style\.css\?v=([0-9a-f]{10})"', html)
+        js = re.search(r'src="[^"]*/static/app\.js\?v=([0-9a-f]{10})"', html)
+        assert css and js and css.group(1) != js.group(1)
+        assert client.get("/static/style.css?v=" + css.group(1)).status_code == 200
