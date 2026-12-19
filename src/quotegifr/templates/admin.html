@@ -4,7 +4,7 @@
 {% macro sort_headers(headers) -%}
   {%- for h in headers -%}
     <th{% if h.active %} class="sorted" aria-sort="{{ 'ascending' if h.arrow == '▲' else 'descending' }}"{% endif %}>
-      <a href="{{ h.href }}">{{ h.label }}{% if h.active %} <span class="sort-arrow" aria-hidden="true">{{ h.arrow }}</span> <span class="sort-hint">{{ h.hint }}</span>{% endif %}</a></th>
+      <a href="{{ h.href }}" data-keep-scroll>{{ h.label }}{% if h.active %} <span class="sort-arrow" aria-hidden="true">{{ h.arrow }}</span> <span class="sort-hint">{{ h.hint }}</span>{% endif %}</a></th>
   {%- endfor -%}
 {%- endmacro %}
 {% block content %}
@@ -24,7 +24,8 @@
       <td>{{ u.last_login_at or "—" }}</td>
       <td class="actions">
         {% if not locked %}
-        <form method="post" action="/admin/users/{{ u.plex_id }}">
+        <form method="post" action="/admin/users/{{ u.plex_id }}" data-keep-scroll>
+          <input type="hidden" name="back" value="{{ back }}">
           {% if u.status != "approved" %}<button name="action" value="approve">Approve</button>{% endif %}
           {% if u.status != "denied" %}<button name="action" value="deny" class="secondary">Deny</button>{% endif %}
           {% if u.status == "approved" and not u.is_admin %}<button name="action" value="make_admin" class="secondary">Make admin</button>{% endif %}
@@ -58,7 +59,7 @@
       <td{% if c.last_hit_at %} title="last viewed {{ c.last_hit_at }} UTC"{% endif %}>{{ c.hit_count }}</td>
       <td>{% if c.published_url %}R2{% elif c.r2_evicted_at %}<span class="muted" title="Taken off R2 on {{ c.r2_evicted_at }} to make room; it is made again when someone opens it">off R2</span>{% elif c.status != "done" %}{{ c.status }}{% else %}<span title="{{ c.publish_error or '' }}">local{% if c.publish_error %} ⚠{% endif %}</span>{% endif %}</td>
       <td>{{ c.created_at }}</td>
-      <td class="actions"><form method="post" action="/admin/clips/{{ c.id }}/delete" onsubmit="return confirm('Delete this clip everywhere? Its links will stop working.')"><button class="link">Delete</button></form></td>
+      <td class="actions"><form method="post" action="/admin/clips/{{ c.id }}/delete" data-keep-scroll onsubmit="return confirm('Delete this clip everywhere? Its links will stop working.')"><input type="hidden" name="back" value="{{ back }}"><button class="link">Delete</button></form></td>
     </tr>
   {% else %}
     <tr><td colspan="7" class="muted">No clips yet.</td></tr>

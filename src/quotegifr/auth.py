@@ -322,7 +322,7 @@ def _sort_choice(columns: dict, key: str | None, direction: str | None, default:
     return key, direction
 
 
-def _sort_headers(columns: dict, current: tuple[str, str], prefix: str, other: dict[str, str], anchor: str) -> list[dict]:
+def _sort_headers(columns: dict, current: tuple[str, str], prefix: str, other: dict[str, str]) -> list[dict]:
     """Header links for one table; `other` keeps the other table's sort in the URL."""
     out = []
     for key, (label, _sql, default, hints) in columns.items():
@@ -330,7 +330,7 @@ def _sort_headers(columns: dict, current: tuple[str, str], prefix: str, other: d
         direction = ("desc" if current[1] == "asc" else "asc") if active else default
         params = dict(other) | {f"{prefix}sort": key, f"{prefix}dir": direction}
         out.append({"label": label, "active": active,
-                    "href": "/admin?" + "&".join(f"{k}={v}" for k, v in params.items()) + anchor,
+                    "href": "/admin?" + "&".join(f"{k}={v}" for k, v in params.items()),
                     "arrow": ("▲" if current[1] == "asc" else "▼") if active else "",
                     "hint": hints[current[1] == "desc"] if active else ""})
     return out
@@ -363,14 +363,23 @@ def admin_page(request: Request, admin: dict = Depends(require_admin), conn: sql
     return _templates(request).TemplateResponse(request, "admin.html", {
         "users": users, "me": admin, "stats": stats, "clips": clips, "r2": r2,
         "owner_id": _owner_id_or_none(request), "clip_total": clip_total, "clips_shown": CLIPS_SHOWN,
-        "user_headers": _sort_headers(USER_COLUMNS, us, "u", {"csort": cs[0], "cdir": cs[1]}, "#users"),
-        "clip_headers": _sort_headers(CLIP_COLUMNS, cs, "c", {"usort": us[0], "udir": us[1]}, "#clips"),
+        "user_headers": _sort_headers(USER_COLUMNS, us, "u", {"csort": cs[0], "cdir": cs[1]}),
+        "clip_headers": _sort_headers(CLIP_COLUMNS, cs, "c", {"usort": us[0], "udir": us[1]}),
+        "back": f"/admin?usort={us[0]}&udir={us[1]}&csort={cs[0]}&cdir={cs[1]}",
     })
+
+
+def _admin_back(back: str) -> str:
+    """Where an admin button returns to: the same /admin view (sort included), without an anchor,
+    so the page doesn't jump. Anything else falls back to /admin."""
+    if back.startswith("/admin") and not back.startswith("//") and "\\" not in back and "#" not in back:
+        return back
+    return "/admin"
 
 
 @router.post("/admin/clips/{rid}/delete")
 def admin_delete_clip(request: Request, rid: str, admin: dict = Depends(require_admin),
-                      conn: sqlite3.Connection = Depends(get_db)):
+                      conn: sqlite3.Connection = Depends(get_db), back: str = Form("/admin")):
     try:
         found = publish.delete_render(conn, request.app.state.settings, request.app.state.render_queue.publisher, rid)
     except publish.PublishError as e:
@@ -378,7 +387,7 @@ def admin_delete_clip(request: Request, rid: str, admin: dict = Depends(require_
     if not found:
         raise HTTPException(404, "no such clip")
     log.info("admin %s: deleted clip %s", admin.get("username"), rid)
-    return RedirectResponse("/admin#clips", 303)
+    return RedirectResponse(_admin_back(back), 303)
 
 
 def _owner_id_or_none(request: Request) -> int | None:
@@ -399,7 +408,7 @@ ACTIONS = {
 
 @router.post("/admin/users/{plex_id}")
 def admin_action(request: Request, plex_id: int, action: str = Form(...), admin: dict = Depends(require_admin),
-                 conn: sqlite3.Connection = Depends(get_db)):
+                 conn: sqlite3.Connection = Depends(get_db), back: str = Form("/admin")):
     if action not in ACTIONS:
         raise HTTPException(422, "unknown action")
     if plex_id == admin.get("plex_id") or plex_id == _owner_id_or_none(request):
@@ -407,4 +416,4 @@ def admin_action(request: Request, plex_id: int, action: str = Form(...), admin:
     with conn:
         conn.execute(ACTIONS[action], (plex_id,))
     log.info("admin %s: %s user %s", admin.get("username"), action, plex_id)
-    return RedirectResponse("/admin", 303)
+    return RedirectResponse(_admin_back(back), 303)

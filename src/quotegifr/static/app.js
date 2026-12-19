@@ -429,10 +429,16 @@ function initGridFilter() {
 }
 document.addEventListener("DOMContentLoaded", initGridFilter);
 
-// Movies / TV tabs reload the page; keep the user where they were instead of jumping.
+// Links and forms that reload the same page (Movies / TV tabs, admin sorting and buttons) keep the
+// user where they were instead of jumping. Never use #anchors for these.
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a[data-keep-scroll]");
   if (a) sessionStorage.setItem("qgf:keepScroll", String(window.scrollY));
+});
+document.addEventListener("submit", (e) => {
+  if (!e.defaultPrevented && e.target.matches("form[data-keep-scroll]")) {
+    sessionStorage.setItem("qgf:keepScroll", String(window.scrollY));
+  }
 });
 (() => {
   const y = sessionStorage.getItem("qgf:keepScroll");

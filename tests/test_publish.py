@@ -259,7 +259,8 @@ def test_admin_tables_sort_by_clicked_column(tmp_path):
     with TestClient(app) as client:
         page = client.get("/admin").text  # default: newest first
         assert order(page) == [b, a]
-        assert re.search(r'<th class="sorted" aria-sort="descending">\s*<a href="[^"]*csort=made&amp;cdir=asc#clips">Made', page)
+        assert re.search(r'<th class="sorted" aria-sort="descending">\s*<a href="[^"]*csort=made&amp;cdir=asc" data-keep-scroll>Made', page)
+        assert 'href="/admin?' in page and not re.search(r'href="/admin[^"]*#', page)  # never jump the view
         assert "newest first" in page
         page = client.get("/admin?csort=views&cdir=desc").text
         assert order(page) == [a, b] and "most first" in page
@@ -272,3 +273,22 @@ def test_admin_tables_sort_by_clicked_column(tmp_path):
         # anything unknown falls back to the defaults (the SQL only ever uses the fixed column list)
         page = client.get("/admin?csort=r.id;DROP%20TABLE%20renders&cdir=sideways").text
         assert order(page) == [b, a]
+
+
+def test_admin_buttons_return_to_the_same_sorted_view(tmp_path):
+    app, s = _app(tmp_path, dev_auth_bypass=True)
+    _seed(s)
+    c, a = _done_render(s, "a" * 32, size=1000)
+    with c:
+        c.execute("INSERT INTO users (plex_id, username, status) VALUES (7, 'zed', 'pending')")
+    back = "/admin?usort=user&udir=desc&csort=views&cdir=desc"
+    with TestClient(app) as client:
+        page = client.get(back).text
+        assert f'name="back" value="{back.replace("&", "&amp;")}"' in page
+        r = client.post("/admin/users/7", data={"action": "approve", "back": back}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == back
+        r = client.post(f"/admin/clips/{a}/delete", data={"back": back}, follow_redirects=False)
+        assert r.headers["location"] == back
+        for bad in ("https://evil.example/admin", "//evil.example", "/admin#clips", "/elsewhere"):
+            r = client.post("/admin/users/7", data={"action": "approve", "back": bad}, follow_redirects=False)
+            assert r.headers["location"] == "/admin"
