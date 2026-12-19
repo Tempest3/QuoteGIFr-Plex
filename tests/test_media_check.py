@@ -32,11 +32,19 @@ def test_unknown_size_segment_uses_seekhead(sample_video, tmp_path):
 
 
 def test_non_mkv_and_garbage_are_not_flagged(tmp_path):
-    (tmp_path / "a.mp4").write_bytes(b"\x00" * 100)
+    (tmp_path / "a.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 100)
     (tmp_path / "b.mkv").write_bytes(b"not a matroska file")
     (tmp_path / "c.mkv").write_bytes(b"")
     for name in ("a.mp4", "b.mkv", "c.mkv", "missing.mkv"):
         assert media_check.check_video(tmp_path / name) is None
+
+
+def test_blank_start_is_detected_for_any_container(tmp_path):
+    # full size reserved, but the beginning never written (seen in a real library: 28 GB remuxes)
+    for name in ("a.mkv", "b.mp4", "c.avi"):
+        p = tmp_path / name
+        p.write_bytes(b"\x00" * 20000 + b"\x1aE\xdf\xa3 some data later")
+        assert "beginning is blank" in media_check.check_video(p)
 
 
 def test_timeout_is_not_retried_in_software(monkeypatch):

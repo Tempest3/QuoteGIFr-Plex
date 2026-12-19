@@ -74,7 +74,25 @@ def mkv_truncation(path: Path, head_bytes: int = 16 * 1024) -> str | None:
         return None
 
 
+def blank_start(path: Path, head_bytes: int = 16 * 1024) -> str | None:
+    """A user-facing description if the file begins with nothing but zero bytes, else None.
+
+    No video container starts that way. It's what a download that reserved the file's full size
+    but never finished looks like, or a copy that lost its first blocks.
+    """
+    try:
+        with path.open("rb") as f:
+            b = f.read(head_bytes)
+    except OSError:
+        return None
+    if b and b.count(0) == len(b):
+        return "the video file is damaged or incomplete (its beginning is blank)"
+    return None
+
+
 def check_video(path: Path) -> str | None:
+    if problem := blank_start(path):
+        return problem
     if path.suffix.lower() in (".mkv", ".mk3d", ".webm"):
         return mkv_truncation(path)
     return None
