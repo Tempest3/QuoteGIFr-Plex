@@ -118,7 +118,7 @@ def test_render_end_to_end(tmp_path, sample_video):
         assert st["status"] == "done", st
         f = client.get(st["file"])
         assert f.status_code == 200 and f.content[:6] == b"GIF89a"
-        assert "immutable" in f.headers["cache-control"]
+        assert "max-age=3600" in f.headers["cache-control"]
         page = client.get(f"/r/{rid}").text
         assert "be back" in page and "Robot Movie (1984)" in page
         assert "Hasta" not in page  # line 3 starts inside the padding but wasn't selected

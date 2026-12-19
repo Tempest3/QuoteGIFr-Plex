@@ -5,7 +5,7 @@ Search the subtitles of every movie and TV episode in your Plex library, pick a 
 A self-hosted rewrite of the 2019 [QuoteGIFr](https://github.com/Acera-chan/QuoteGIFr) class project.
 
 > **Status:** early development. Done: renderer, Plex sync + subtitle index, scoped search,
-> clip editor, Plex sign-in with owner approval. Next: Cloudflare R2 publishing, editor polish.
+> clip editor, Plex sign-in with owner approval, Cloudflare R2 publishing. Next: editor polish, first deployment.
 
 ## How it works
 
@@ -41,6 +41,9 @@ Shared result pages (`/r/<id>`) and their files are public so they can be pasted
 | `PLEX_TOKEN` | | Server owner's token |
 | `PATH_MAP` | | `plexprefix:containerprefix`, `;`-separated, e.g. `/data:/media` |
 | `PUBLIC_URL` | `http://localhost:8080` | External URL; `https://` enables secure cookies |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | empty | Cloudflare R2 bucket and an API token scoped to it (Object Read & Write). All set = finished clips are uploaded |
+| `R2_PUBLIC_BASE_URL` | empty | Custom domain on the bucket, e.g. `https://gifs.example.com`; share links point here |
+| `R2_MAX_GB` | `9` | Stop publishing past this (free tier is 10 GB); later clips are served locally |
 | `SESSION_SECRET` | random, saved in `/config` | |
 | `REQUIRE_SERVER_ACCESS` | `true` | Only Plex accounts that own or were shared the server may request access |
 | `RENDER_RATE_PER_HOUR` | `30` | Clips per user per hour (admins exempt) |

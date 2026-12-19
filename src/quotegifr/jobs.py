@@ -10,14 +10,14 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import catalog, db, index, render
+from . import catalog, db, index, publish, render
 from .config import Settings
 from .pathmap import UnmappedPathError
 from .render import CaptionIn, Recipe, RenderError, render_clip
 
 log = logging.getLogger(__name__)
 
-MEDIA_TYPES = {"gif": "image/gif", "mp4": "video/mp4", "webp": "image/webp"}
+MEDIA_TYPES = publish.MEDIA_TYPES
 
 
 class QueueFull(RuntimeError):
@@ -121,6 +121,9 @@ class RenderQueue:
         self.accel = render.detect_accel(settings.hwaccel, settings.vaapi_device, settings.ffmpeg_threads)
         log.info("render pipeline: %s", self.accel)
         self._tasks: dict[str, asyncio.Task] = {}
+        self.publisher = publish.make_publisher(settings)
+        if self.publisher:
+            log.info("publishing finished clips to R2 at %s", settings.r2_public_base_url)
 
     def pending(self) -> int:
         return sum(1 for t in self._tasks.values() if not t.done())
@@ -152,6 +155,9 @@ class RenderQueue:
                     max_clip_ms=self.settings.max_clip_ms, timeout_s=self.settings.render_timeout_s,
                     accel=self.accel,
                 )
+                if self.publisher:  # before "done", so the result page shows the R2 link straight away
+                    await asyncio.to_thread(self._set, rid, "running", None, size)
+                    await asyncio.to_thread(self._publish, rid)
                 await asyncio.to_thread(self._set, rid, "done", None, size)
             except (RenderError, ValueError, FileNotFoundError, UnmappedPathError) as e:
                 log.warning("render %s failed: %s", rid, e)
@@ -161,6 +167,17 @@ class RenderQueue:
                 await asyncio.to_thread(self._set, rid, "error", f"internal error: {type(e).__name__}", None)
             finally:
                 shutil.rmtree(work, ignore_errors=True)
+
+    def _publish(self, rid: str) -> None:
+        conn = db.connect(self.settings.db_path)
+        try:
+            publish.publish_render(conn, self.settings, self.publisher, rid, rendering=True)
+        except publish.PublishError:
+            pass  # already logged and recorded; retried by the janitor loop
+        except Exception:  # noqa: BLE001 - the clip still works locally; retried later
+            log.exception("publishing %s crashed", rid)
+        finally:
+            conn.close()
 
     def _load(self, rid: str) -> tuple[Recipe, Path]:
         conn = db.connect(self.settings.db_path)

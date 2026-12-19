@@ -6,7 +6,7 @@ import secrets
 from functools import cached_property
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .pathmap import PathMap
@@ -47,6 +47,16 @@ class Settings(BaseSettings):
     vaapi_device: str = "/dev/dri/renderD128"
     ffmpeg_threads: int = Field(4, ge=1, le=32)  # leave cores for Plex on small CPUs
 
+    # Cloudflare R2 publishing (optional). With all of these set, finished clips are uploaded and
+    # share links point at R2_PUBLIC_BASE_URL (a custom domain on the bucket, e.g. https://gifs.example.com).
+    r2_account_id: str = ""
+    r2_access_key_id: str = ""
+    r2_secret_access_key: SecretStr = SecretStr("")
+    r2_bucket: str = ""
+    r2_public_base_url: str = ""
+    # Stop publishing new clips past this much (the R2 free tier is 10 GB); they're served locally instead.
+    r2_max_gb: float = Field(9.0, gt=0)
+
     # Disk budget (local caches only; published GIFs live in R2)
     render_cache_max_mb: int = 2048
     render_cache_ttl_hours: int = 48
@@ -58,6 +68,18 @@ class Settings(BaseSettings):
     index_window: str = "02:00-06:00"  # when bulk embedded-sub extraction may run (local time)
     sync_interval_min: int = Field(30, ge=0)  # 0 disables the background Plex sync
     plex_timeout_s: int = 60
+
+    @field_validator("r2_account_id", "r2_access_key_id", "r2_bucket", "r2_public_base_url", "r2_secret_access_key",
+                     mode="before")
+    @classmethod
+    def _strip(cls, v):
+        # Pasted credentials often carry stray spaces; Docker/Podman env files keep them verbatim.
+        return v.strip() if isinstance(v, str) else v
+
+    @property
+    def r2_enabled(self) -> bool:
+        return bool(self.r2_account_id and self.r2_access_key_id and self.r2_secret_access_key.get_secret_value()
+                    and self.r2_bucket and self.r2_public_base_url)
 
     @property
     def db_path(self) -> Path:

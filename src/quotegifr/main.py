@@ -19,7 +19,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import __version__, auth, db, indexer, janitor, jobs, web
+from . import __version__, auth, db, indexer, janitor, jobs, publish, web
 from .config import Settings
 from .index import HL_CLOSE, HL_OPEN
 from .plex import PlexClient
@@ -43,8 +43,23 @@ def fmt_ms(ms: int) -> str:
     return f"{h}:{m:02d}:{s:02d}.{ms // 100}" if h else f"{m}:{s:02d}.{ms // 100}"
 
 
-async def _janitor_loop(settings: Settings, conn) -> None:
+def _publish_pending(settings: Settings, publisher: publish.R2Publisher) -> int:
+    conn = db.connect(settings.db_path)
+    try:
+        return publish.retry_pending(conn, settings, publisher)
+    finally:
+        conn.close()
+
+
+async def _janitor_loop(settings: Settings, conn, publisher: publish.R2Publisher | None = None) -> None:
     while True:
+        if publisher:  # before pruning, so unpublished clips get a chance while still cached
+            try:
+                n = await asyncio.to_thread(_publish_pending, settings, publisher)
+                if n:
+                    log.info("published %d earlier clips to R2", n)
+            except Exception:
+                log.exception("R2 publish retry failed")
         try:
             published = {r[0] for r in conn.execute("SELECT id FROM renders WHERE published_url IS NOT NULL")}
             r = await asyncio.to_thread(
@@ -110,7 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.rate_limiter = auth.RateLimiter()
         app.state.preview_sem = asyncio.Semaphore(1)  # frame grabs + quick previews, one at a time
         app.state.art_sem = asyncio.Semaphore(4)      # artwork fetches from Plex
-        tasks = [asyncio.create_task(_janitor_loop(settings, conn))]
+        tasks = [asyncio.create_task(_janitor_loop(settings, conn, app.state.render_queue.publisher))]
         if settings.plex_url and settings.plex_token.get_secret_value() and settings.sync_interval_min > 0:
             tasks.append(asyncio.create_task(_sync_loop(settings)))
         else:
@@ -124,6 +139,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
             plextv_http.close()
+            if app.state.render_queue.publisher:
+                app.state.render_queue.publisher.close()
             conn.close()
 
     app = FastAPI(title="QuoteGIFr", version=__version__, lifespan=lifespan)

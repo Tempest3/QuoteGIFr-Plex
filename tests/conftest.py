@@ -7,6 +7,13 @@ import pytest
 from quotegifr import db
 
 
+@pytest.fixture(autouse=True)
+def _no_real_r2(monkeypatch):
+    """Settings also reads the developer's .env; never let tests reach the real bucket."""
+    for k in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "R2_PUBLIC_BASE_URL"):
+        monkeypatch.setenv(k, "")
+
+
 @pytest.fixture
 def conn():
     c = db.connect(":memory:")

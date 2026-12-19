@@ -74,6 +74,14 @@ input[type=search], select {
 .quote { font-size: 1.2rem; margin: .5rem 0 0; }
 .source { color: var(--muted); margin: 0; }
 .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.linkbox { display: grid; gap: .3rem; width: min(100%, 40rem); margin-top: .25rem; }
+.linkbox label { font-weight: 600; }
+.linkbox label .muted { font-weight: 400; }
+.linkrow { display: flex; gap: .5rem; }
+.linkrow input { flex: 1; min-width: 0; padding: .45rem .6rem; border-radius: 6px; border: 1px solid #333944;
+  background: var(--card); color: var(--fg); font-family: ui-monospace, monospace; font-size: .85rem; }
+.linkrow input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.linkbox[hidden] { display: none; }
 
 /* navigation */
 .top { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
@@ -106,7 +114,7 @@ input[type=search], select {
 .handle input[type=range] { width: 100%; accent-color: var(--accent); }
 .nudges { display: flex; gap: .25rem; }
 button.small { padding: .2rem .45rem; font-size: .8rem; font-weight: 500; background: var(--card); color: var(--fg); border: 1px solid #333944; }
-button.secondary { background: var(--card); color: var(--fg); border: 1px solid #333944; }
+button.secondary, .button.secondary { background: var(--card); color: var(--fg); border: 1px solid #333944; }
 .caption { display: grid; grid-template-columns: 5.5rem 1fr; gap: .5rem; margin: .4rem 0; align-items: start; }
 .caption .t { color: var(--muted); font-variant-numeric: tabular-nums; padding-top: .4rem; }
 .caption textarea { background: var(--card); color: var(--fg); border: 1px solid #333944; border-radius: 6px; padding: .4rem .6rem; font: inherit; resize: vertical; }

@@ -31,6 +31,30 @@
   </tbody>
 </table>
 
+<h2 id="clips">Clips</h2>
+<p class="muted">
+  {% if r2.enabled %}Published to R2 ({{ r2.base }}): {{ r2.count }} clip{{ "s" if r2.count != 1 }},
+    {{ "%.1f" | format(r2.bytes / 1e6) }} MB of {{ "%.0f" | format(r2.max_bytes / 1e9) }} GB allowed.
+  {% else %}R2 publishing is off (set the R2_* variables); clips are served from this server's cache.{% endif %}
+</p>
+<table class="users clips">
+  <thead><tr><th>Clip</th><th>By</th><th>Size</th><th>Where</th><th>Made</th><th></th></tr></thead>
+  <tbody>
+  {% for c in clips %}
+    <tr>
+      <td><a href="/r/{{ c.id }}">{{ c.label }}</a> <span class="muted">{{ c.fmt }}</span></td>
+      <td>{{ c.username or "—" }}</td>
+      <td>{{ "%.1f MB" | format(c.bytes / 1e6) if c.bytes else "—" }}</td>
+      <td>{% if c.published_url %}R2{% elif c.status != "done" %}{{ c.status }}{% else %}<span title="{{ c.publish_error or '' }}">local{% if c.publish_error %} ⚠{% endif %}</span>{% endif %}</td>
+      <td>{{ c.created_at }}</td>
+      <td class="actions"><form method="post" action="/admin/clips/{{ c.id }}/delete" onsubmit="return confirm('Delete this clip everywhere? Its links will stop working.')"><button class="link">Delete</button></form></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="muted">No clips yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
 <h2>Library</h2>
 <ul class="stats">
   <li>{{ "{:,}".format(stats.lines) }} subtitle lines indexed</li>

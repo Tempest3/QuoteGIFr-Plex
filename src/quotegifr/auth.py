@@ -19,7 +19,7 @@ import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from . import indexer
+from . import catalog, indexer, publish
 from .config import Settings
 from .deps import get_db, get_settings
 from .plex import PlexClient
@@ -262,10 +262,33 @@ def admin_page(request: Request, admin: dict = Depends(require_admin), conn: sql
         " u.username COLLATE NOCASE"
     ).fetchall()
     stats = indexer.library_stats(conn)
+    settings: Settings = request.app.state.settings
+    clips = conn.execute(
+        "SELECT r.id, r.status, r.bytes, r.created_at, r.published_url, r.publish_error,"
+        " json_extract(r.recipe_json, '$.fmt') AS fmt, u.username, m.kind, m.title, m.year, m.show_title,"
+        " m.season, m.episode FROM renders r LEFT JOIN users u ON u.plex_id = r.user_id"
+        " LEFT JOIN media m ON m.rating_key = r.media_key ORDER BY r.created_at DESC LIMIT 50"
+    ).fetchall()
+    clips = [dict(c, label=catalog.label(c) if c["kind"] else "(no longer in library)") for c in clips]
+    r2 = publish.usage(conn) | {"enabled": settings.r2_enabled, "max_bytes": settings.r2_max_gb * 1e9,
+                                "base": settings.r2_public_base_url}
     return _templates(request).TemplateResponse(request, "admin.html", {
-        "users": users, "me": admin, "stats": stats,
+        "users": users, "me": admin, "stats": stats, "clips": clips, "r2": r2,
         "owner_id": _owner_id_or_none(request),
     })
+
+
+@router.post("/admin/clips/{rid}/delete")
+def admin_delete_clip(request: Request, rid: str, admin: dict = Depends(require_admin),
+                      conn: sqlite3.Connection = Depends(get_db)):
+    try:
+        found = publish.delete_render(conn, request.app.state.settings, request.app.state.render_queue.publisher, rid)
+    except publish.PublishError as e:
+        raise HTTPException(502, str(e))
+    if not found:
+        raise HTTPException(404, "no such clip")
+    log.info("admin %s: deleted clip %s", admin.get("username"), rid)
+    return RedirectResponse("/admin#clips", 303)
 
 
 def _owner_id_or_none(request: Request) -> int | None:

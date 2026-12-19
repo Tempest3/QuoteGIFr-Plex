@@ -3,8 +3,8 @@
 {% block head %}
   <meta property="og:title" content="{{ quote[:100] }}">
   <meta property="og:description" content="{{ label }}">
-  {% if r.fmt == "mp4" %}<meta property="og:video" content="{{ public_url }}{{ file_url }}">
-  {% else %}<meta property="og:image" content="{{ public_url }}{{ file_url }}">{% endif %}
+  {% if r.fmt == "mp4" %}<meta property="og:video" content="{{ abs_file_url }}">
+  {% else %}<meta property="og:image" content="{{ abs_file_url }}">{% endif %}
 {% endblock %}
 {% block nav %}{% include "_nav.html" %}{% endblock %}
 {% block content %}
@@ -21,10 +21,19 @@
   </div>
   <p class="quote">“{{ quote }}”</p>
   <p class="source">{{ label }}</p>
+  {% set kind = {"gif": "GIF", "mp4": "video", "webp": "WebP"}[r.fmt] %}
+  <div class="linkbox" id="linkbox"{% if status != "done" %} hidden{% endif %}>
+    <label for="file-link">Link to this {{ kind }} <span class="muted">· paste it into Discord, iMessage, anywhere</span></label>
+    <div class="linkrow">
+      <input id="file-link" type="text" readonly value="{{ abs_file_url }}" data-action="select-all">
+      <button type="button" data-action="copy" data-target="#file-link">Copy</button>
+      <button type="button" data-action="share" data-target="#file-link" data-title="{{ quote[:100] }}" class="secondary" hidden>Share…</button>
+    </div>
+  </div>
   <p class="actions">
-    <a class="button" href="{{ file_url }}" download>Download</a>
-    <button type="button" data-action="copy" data-url="{{ public_url }}/r/{{ r.id }}">Copy link</button>
-    <button type="button" data-action="copy" data-url="{{ public_url }}{{ file_url }}">Copy file link</button>
+    <a class="button secondary" href="{{ download_url }}" download>Download</a>
+    <button type="button" class="secondary" data-action="copy" data-url="{{ public_url }}/r/{{ r.id }}"
+            title="A page with the clip, the quote and where it's from">Copy page link</button>
   </p>
 </div>
 {% endblock %}

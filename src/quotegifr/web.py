@@ -11,7 +11,7 @@ from typing import Iterator
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from . import catalog, db, index, janitor, jobs, render
@@ -353,6 +353,8 @@ async def _ensure_output(request: Request, row: sqlite3.Row) -> str:
     """Status after making sure a finished render's cached file exists (re-render if evicted)."""
     settings: Settings = request.app.state.settings
     status = row["status"]
+    if status == "done" and row["published_url"]:
+        return status  # lives on R2; the local copy is only a cache
     if status == "done" and not jobs.output_path(settings, row["id"], row["fmt"]).exists():
         try:
             request.app.state.render_queue.submit(row["id"])
@@ -374,20 +376,44 @@ async def api_render_status(rid: str, request: Request):
     out = {"id": rid, "status": status, "error": row["error"], "bytes": row["bytes"], "fmt": row["fmt"],
            "page": f"/r/{rid}"}
     if status == "done":
-        out["file"] = f"/r/{rid}.{row['fmt']}"
+        out["file"] = row["published_url"] or f"/r/{rid}.{row['fmt']}"
+        out["link"] = _file_link(request, row)
     return out
+
+
+def _file_link(request: Request, row: sqlite3.Row) -> str:
+    """The address to paste into chats: the R2 copy if published, else this server's file URL."""
+    return row["published_url"] or (
+        request.app.state.settings.public_url.rstrip("/") + f"/r/{row['id']}.{row['fmt']}")
 
 
 # --- public results (shareable without login, per notes §9) --------------------
 # The file route must come first: "/r/{rid}" would otherwise also match "abc.gif".
 
+def _download_name(rid: str, fmt: str) -> str:
+    return f"quotegifr-{rid[:8]}.{fmt}"
+
+
 @router.get("/r/{rid}.{fmt}")
-async def result_file(rid: str, fmt: str, request: Request):
+async def result_file(rid: str, fmt: str, request: Request, download: bool = False):
     settings: Settings = request.app.state.settings
     row = await asyncio.to_thread(_render_row, settings, rid)
     if row is None or row["fmt"] != fmt:
         raise HTTPException(404)
     path = jobs.output_path(settings, rid, fmt)
+    if row["published_url"]:
+        if not download:
+            return RedirectResponse(row["published_url"], 302)
+        if not path.exists():  # fetch it back from R2 so the browser saves it with a name
+            try:
+                async with httpx.AsyncClient(timeout=30) as http:
+                    r = await http.get(row["published_url"])
+                r.raise_for_status()
+            except httpx.HTTPError:
+                return RedirectResponse(row["published_url"], 302)
+            return Response(r.content, media_type=jobs.MEDIA_TYPES[fmt], headers={
+                "Content-Disposition": f'attachment; filename="{_download_name(rid, fmt)}"',
+                "Cache-Control": "public, max-age=86400"})
     if not path.exists():
         await _ensure_output(request, row)
         try:
@@ -397,8 +423,11 @@ async def result_file(rid: str, fmt: str, request: Request):
         if not path.exists():
             raise HTTPException(410, "this clip can no longer be rendered")
     janitor.touch(path)
-    return FileResponse(path, media_type=jobs.MEDIA_TYPES[fmt],
-                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    if download:
+        return FileResponse(path, media_type=jobs.MEDIA_TYPES[fmt], filename=_download_name(rid, fmt),
+                            headers={"Cache-Control": "public, max-age=86400"})
+    # Not immutable: once the clip is published this URL redirects to R2 instead.
+    return FileResponse(path, media_type=jobs.MEDIA_TYPES[fmt], headers={"Cache-Control": "public, max-age=3600"})
 
 
 @router.get("/r/{rid}", response_class=HTMLResponse)
@@ -412,7 +441,12 @@ async def result_page(rid: str, request: Request):
     quote = " ".join(c["text"].replace("\n", " ") for c in recipe.get("captions", []))
     sel = recipe.get("source_lines")
     edit_url = f"/clip/{row['media_key']}/{sel[0]}?from={rid}" if sel and row["kind"] else None
+    public_url = request.app.state.settings.public_url.rstrip("/")
+    local = f"/r/{rid}.{row['fmt']}"
     return _templates(request).TemplateResponse(request, "result.html", {
         "r": row, "status": status, "label": label, "quote": quote, "edit_url": edit_url,
-        "file_url": f"/r/{rid}.{row['fmt']}", "public_url": request.app.state.settings.public_url.rstrip("/"),
+        "file_url": row["published_url"] or local,
+        "abs_file_url": _file_link(request, row),
+        "download_url": local + "?download=1",
+        "public_url": public_url,
     })

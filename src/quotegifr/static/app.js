@@ -346,18 +346,38 @@ function initResult() {
   if (st === "queued" || st === "running") {
     poll(res.dataset.id, () => {}).then((s) => {
       const box = $("#media");
-      if (s.status === "done") showMedia(box, s);
+      if (s.status === "done") {
+        showMedia(box, s);
+        if (s.link) { $("#file-link").value = s.link; $("#linkbox").hidden = false; }
+      }
       else box.replaceChildren(el("p", { className: "notice" }, "Rendering failed: " + (s.error || "unknown error")));
     }).catch(() => {});
   }
 }
 
+const linkOf = (b) => (b.dataset.target ? $(b.dataset.target).value : b.dataset.url);
+
 document.addEventListener("click", async (e) => {
+  const sel = e.target.closest('[data-action="select-all"]');
+  if (sel) { sel.select(); return; }
+  const share = e.target.closest('[data-action="share"]');
+  if (share) {
+    try { await navigator.share({ url: linkOf(share), title: share.dataset.title || "QuoteGIFr" }); }
+    catch { /* dismissed */ }
+    return;
+  }
   const b = e.target.closest('[data-action="copy"]');
   if (!b) return;
-  try { await navigator.clipboard.writeText(b.dataset.url); b.textContent = "Copied!"; }
-  catch { prompt("Copy this link:", b.dataset.url); }
+  const url = linkOf(b);
+  if (b.dataset.target) $(b.dataset.target).select();
+  try { await navigator.clipboard.writeText(url); }
+  catch { prompt("Copy this link:", url); return; }
+  b.dataset.label ??= b.textContent;
+  b.textContent = "Copied!";
+  clearTimeout(b._reset);
+  b._reset = setTimeout(() => { b.textContent = b.dataset.label; }, 2000);
 });
+if (navigator.share) for (const b of document.querySelectorAll('[data-action="share"]')) b.hidden = false;
 
 // ---- navigation: "Back to results" returns to the last search in this tab
 function initNav() {

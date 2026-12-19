@@ -28,6 +28,12 @@
   <Config Name="VAAPI_DEVICE" Target="VAAPI_DEVICE" Default="/dev/dri/renderD128" Type="Variable" Display="advanced" Required="false"/>
   <Config Name="FFMPEG_THREADS" Target="FFMPEG_THREADS" Default="4" Type="Variable" Display="advanced" Required="false" Description="CPU threads per render; leave headroom for Plex."/>
   <Config Name="SUB_LANGS" Target="SUB_LANGS" Default="en" Type="Variable" Display="advanced" Required="false"/>
+  <Config Name="R2_ACCOUNT_ID" Target="R2_ACCOUNT_ID" Default="" Type="Variable" Display="always" Required="false" Description="Cloudflare account ID (R2 overview page). Leave the R2 fields empty to serve clips from this server only."/>
+  <Config Name="R2_ACCESS_KEY_ID" Target="R2_ACCESS_KEY_ID" Default="" Type="Variable" Display="always" Required="false" Description="R2 API token access key (Object Read &amp; Write, scoped to the bucket)."/>
+  <Config Name="R2_SECRET_ACCESS_KEY" Target="R2_SECRET_ACCESS_KEY" Default="" Type="Variable" Display="always" Required="false" Mask="true" Description="R2 API token secret."/>
+  <Config Name="R2_BUCKET" Target="R2_BUCKET" Default="" Type="Variable" Display="always" Required="false"/>
+  <Config Name="R2_PUBLIC_BASE_URL" Target="R2_PUBLIC_BASE_URL" Default="" Type="Variable" Display="always" Required="false" Description="Custom domain connected to the bucket, e.g. https://gifs.example.com"/>
+  <Config Name="R2_MAX_GB" Target="R2_MAX_GB" Default="9" Type="Variable" Display="advanced" Required="false" Description="Stop publishing past this much (the R2 free tier is 10 GB)."/>
   <Config Name="PUID" Target="PUID" Default="99" Type="Variable" Display="advanced" Required="false">99</Config>
   <Config Name="PGID" Target="PGID" Default="100" Type="Variable" Display="advanced" Required="false">100</Config>
 </Container>
