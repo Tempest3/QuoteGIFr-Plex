@@ -10,6 +10,8 @@
     <p class="notice">Plex sign-in wasn't completed. Please try again.</p>
   {% elif error == "plex" %}
     <p class="notice">Couldn't reach plex.tv. Please try again in a minute.</p>
+  {% elif error == "recheck" %}
+    <p class="notice">Please sign in again, so QuoteGIFr can check which titles this Plex server shares with you.</p>
   {% endif %}
   {% if configured %}
     <form method="post" action="/auth/start">

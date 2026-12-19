@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Iterable
 
+from .access import EVERYTHING, Access
 from .subs import Line
 
 # Sentinels wrap matched terms in snippets; templates escape, then turn them into <mark>.
@@ -100,6 +101,7 @@ def search(
     show_key: int | None = None,
     season: int | None = None,
     library_id: int | None = None,
+    access: Access = EVERYTHING,
     limit: int = 50,
     offset: int = 0,
     prefix: bool = False,
@@ -119,6 +121,10 @@ def search(
         if val is not None:
             where.append(f"{col} = ?")
             args.append(val)
+    if not access.unrestricted:
+        ok, a = access.clause("m")
+        where.append(ok)
+        args += a
     # The phrase set is materialized separately: referencing sub_fts twice in one
     # query block made SQLite drop matching rows.
     sql = f"""

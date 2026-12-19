@@ -164,9 +164,11 @@ class PlexClient:
         """Movie and TV libraries only."""
         return [d for d in self._get("/library/sections").get("Directory", []) if d.get("type") in ("movie", "show")]
 
-    def list_items(self, section_id: int, section_type: str, page: int = 500) -> Iterator[dict]:
-        """Light listing (no streams) of all movies / all episodes in a section."""
-        plex_type = 1 if section_type == "movie" else 4
+    def list_items(self, section_id: int, section_type: str, page: int = 500,
+                   top_level: bool = False) -> Iterator[dict]:
+        """Light listing (no streams) of all movies / all episodes in a section
+        (with top_level, shows instead of episodes)."""
+        plex_type = 1 if section_type == "movie" else (2 if top_level else 4)
         start = 0
         while True:
             mc = self._get(f"/library/sections/{section_id}/all", type=plex_type,

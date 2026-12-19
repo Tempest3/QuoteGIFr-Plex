@@ -31,9 +31,34 @@ class FakePlexTV:
         uid, name = ACCOUNTS[token]
         return {"id": uid, "username": name, "thumb": None}
 
-    def can_access_server(self, token, machine_id):
+    def server_token(self, token, machine_id):
         assert machine_id == "MACHINE"
-        return token in ("tok-owner", "tok-friend")
+        return {"tok-owner": "srv-owner", "tok-friend": "srv-friend", "tok-pal": "srv-pal"}.get(token)
+
+
+# What each user's server token can see: section id -> top-level items (ratingKey, title).
+SHARES = {
+    "srv-friend": {2: [(100, "Teen Wolf")]},                       # one show out of the TV library
+    "srv-pal": {1: [(1, "Robot Movie"), (2, "Secret Movie")], 2: [(100, "Teen Wolf")]},  # all movies
+}
+SECTIONS = {1: {"key": "1", "type": "movie", "title": "Movies"}, 2: {"key": "2", "type": "show", "title": "TV"}}
+
+
+class FakePlexServer:
+    """The Plex server as seen with one user's own token."""
+
+    def __init__(self, token):
+        self.shares = SHARES.get(token, {})
+
+    def sections(self):
+        return [SECTIONS[s] for s in self.shares]
+
+    def list_items(self, section_id, section_type, top_level=False):
+        assert top_level
+        return [{"ratingKey": str(k), "title": t} for k, t in self.shares.get(section_id, [])]
+
+    def close(self):
+        pass
 
 
 class FakeServer:
@@ -51,6 +76,7 @@ def app(tmp_path):
                  hwaccel="none", public_url="http://testserver", render_rate_per_hour=1)
     a = create_app(s)
     a.state.plextv_factory = FakePlexTV
+    a.state.plex_as_user = FakePlexServer
     a.state.server_info = FakeServer()
     return a
 
@@ -135,6 +161,8 @@ def test_render_quota_applies_to_non_admins(app):
         owner.post(f"/admin/users/{FRIEND}", data={"action": "approve"})
         conn = db.connect(app.state.settings.db_path)
         with conn:
+            conn.execute("INSERT INTO media (rating_key, kind, title, show_key, show_title, library_id, playable)"
+                         " VALUES (1, 'episode', 'Pilot', 100, 'Teen Wolf', 2, 1)")
             conn.execute("INSERT INTO renders (id, user_id, media_key, start_ms, end_ms, recipe_json)"
                          " VALUES ('a' || hex(randomblob(15)), ?, 1, 0, 1000, '{}')", (FRIEND,))
         r = friend.post("/api/renders", json={"media_key": 1, "start_idx": 0, "end_idx": 0})

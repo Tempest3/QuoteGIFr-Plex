@@ -22,6 +22,13 @@ A self-hosted rewrite of the 2019 [QuoteGIFr](https://github.com/Acera-chan/Quot
 Users sign in with Plex (PIN flow on plex.tv; QuoteGIFr never sees passwords and doesn't keep
 user tokens). The account must own or have been shared this Plex server, and then waits for an
 admin to approve it at `/admin`. The server owner is approved and made admin automatically.
+
+Each user only sees what the Plex server shares with them: at sign-in, QuoteGIFr lists the
+libraries with that user's own server token, so Plex applies library shares and label
+restrictions itself. A whole shared library is remembered as such (titles added later appear);
+otherwise the visible shows and movies are. Admins see everything. `/admin` shows what each user
+can see. Limited users are asked to sign in again after `ACCESS_MAX_AGE_DAYS`, so changed or
+revoked shares take effect. Granting a single season or episode shows the whole show.
 Shared result pages (`/r/<id>`) and their files are public so they can be pasted into chats.
 
 ## Storage
@@ -47,6 +54,7 @@ Shared result pages (`/r/<id>`) and their files are public so they can be pasted
 | `HIT_KEY` | empty | Shared secret for view counts sent by the Worker in `cloudflare/` in front of the bucket. Empty = the hit endpoint is off |
 | `SESSION_SECRET` | random, saved in `/config` | |
 | `REQUIRE_SERVER_ACCESS` | `true` | Only Plex accounts that own or were shared the server may request access |
+| `ACCESS_MAX_AGE_DAYS` | `7` | Limited (non-admin) users sign in again after this, to pick up changes to their Plex share |
 | `RENDER_RATE_PER_HOUR` | `30` | Clips per user per hour (admins exempt) |
 | `INTERACTIVE_RATE_PER_MIN` | `90` | Frame grabs + quick previews per user per minute |
 | `DEV_AUTH_BYPASS` | `false` | Skip sign-in entirely. Local development only |

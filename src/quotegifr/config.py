@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     dev_auth_bypass: bool = False
     # Only Plex accounts that own or were shared this Plex server may request access.
     require_server_access: bool = True
+    # Limited users (not admins) are asked to sign in again after this many days, so changes to
+    # what's shared with them in Plex (including revoked shares) reach QuoteGIFr.
+    access_max_age_days: float = Field(7, gt=0)
     render_rate_per_hour: int = Field(30, ge=1)
     interactive_rate_per_min: int = Field(90, ge=1)  # frame grabs + quick previews
 

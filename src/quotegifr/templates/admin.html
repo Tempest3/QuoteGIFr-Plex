@@ -4,13 +4,16 @@
 {% block content %}
 <h1>Users</h1>
 <table class="users">
-  <thead><tr><th>User</th><th>Status</th><th>Clips</th><th>Last sign-in</th><th></th></tr></thead>
+  <thead><tr><th>User</th><th>Status</th><th>Can see</th><th>Clips</th><th>Last sign-in</th><th></th></tr></thead>
   <tbody>
   {% for u in users %}
     {% set locked = u.plex_id == me.plex_id or u.plex_id == owner_id %}
     <tr class="status-{{ u.status }}">
       <td>{% if u.thumb %}<img class="avatar" src="{{ u.thumb }}" alt="" referrerpolicy="no-referrer">{% endif %}{{ u.username }}{% if u.is_admin %} <span class="badge">admin</span>{% endif %}</td>
       <td>{{ u.status }}</td>
+      <td>{% if u.is_admin or u.plex_id == owner_id %}<span class="muted">everything (admin)</span>
+          {%- elif u.access_summary %}<span title="what this Plex server shares with them, as of {{ u.access_checked_at }} UTC">{{ u.access_summary }}</span>
+          {%- else %}<span class="muted">not checked yet (at their next sign-in)</span>{% endif %}</td>
       <td>{{ u.renders }}</td>
       <td>{{ u.last_login_at or "—" }}</td>
       <td class="actions">
@@ -26,7 +29,7 @@
       </td>
     </tr>
   {% else %}
-    <tr><td colspan="5" class="muted">Nobody has signed in yet.</td></tr>
+    <tr><td colspan="6" class="muted">Nobody has signed in yet.</td></tr>
   {% endfor %}
   </tbody>
 </table>

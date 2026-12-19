@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import catalog, db, index, janitor, jobs, publish, render
+from . import access, catalog, db, index, janitor, jobs, publish, render
 from .auth import check_render_quota, limit_interactive, require_user
 from .config import Settings
 from .deps import get_db, get_settings
@@ -30,6 +30,20 @@ PAGE = 50
 
 def _templates(request: Request):
     return request.app.state.templates
+
+
+def _visible_media(conn: sqlite3.Connection, user: dict, media_key: int) -> None:
+    """404 unless this user may see the title (the same answer as for a key that doesn't exist)."""
+    if not access.for_user(user).can_see_media(conn, media_key):
+        raise HTTPException(404, "title not found")
+
+
+def _visible_media_in_thread(settings: Settings, user: dict, media_key: int) -> None:
+    conn = db.connect(settings.db_path)
+    try:
+        _visible_media(conn, user, media_key)
+    finally:
+        conn.close()
 
 
 def _opt_int(v: str | None) -> int | None:
@@ -61,16 +75,19 @@ def search_page(
         scope.show = scope.season = scope.episode = None
     if scope.episode and scope.season is None:
         scope.episode = None
-    scope_info = catalog.describe_scope(conn, scope)
+    acc = access.for_user(user)
+    hidden = ((scope.movie and not acc.can_see_media(conn, scope.movie))
+              or (scope.show and not acc.can_see_show(conn, scope.show)))
+    scope_info = None if hidden else catalog.describe_scope(conn, scope)
     if scope_info is None and not scope.is_empty():
-        scope = catalog.Scope()  # stale/invalid keys: fall back to everything
+        scope = catalog.Scope()  # stale/invalid (or not shared) keys: fall back to everything
     hits: list[index.Hit] = []
     q = q.strip()[:200]
     broad = bool(q) and scope.is_empty() and index.too_broad(q)
     if q and not broad:
-        hits = index.search(conn, q, limit=PAGE + 1, offset=(page - 1) * PAGE, **scope.search_kwargs())
+        hits = index.search(conn, q, limit=PAGE + 1, offset=(page - 1) * PAGE, access=acc, **scope.search_kwargs())
     more = len(hits) > PAGE
-    browse = None if q else _browse(conn, scope, tab, full)
+    browse = None if q else _browse(conn, scope, tab, full, acc)
     return _templates(request).TemplateResponse(request, "search.html", {
         "q": q, "scope": scope, "scope_info": scope_info, "hits": hits[:PAGE], "page": page, "more": more,
         "broad": broad, "browse": browse, "tab": tab,
@@ -81,7 +98,8 @@ TRANSCRIPT_LINES = 400
 PREVIEW_TIMEOUT_S = 45  # 320px previews normally take ~1 s; anything near this means a bad file
 
 
-def _browse(conn: sqlite3.Connection, scope: catalog.Scope, tab: str, full: bool) -> dict:
+def _browse(conn: sqlite3.Connection, scope: catalog.Scope, tab: str, full: bool,
+            acc: access.Access = access.EVERYTHING) -> dict:
     """What to show under the search box when nothing has been searched yet."""
     if scope.media_key:
         m = catalog.media(conn, scope.media_key)
@@ -94,8 +112,8 @@ def _browse(conn: sqlite3.Connection, scope: catalog.Scope, tab: str, full: bool
     if scope.show:
         return {"kind": "seasons", "entries": catalog.season_grid(conn, scope.show), "show": scope.show}
     if tab == "shows":
-        return {"kind": "shows", "entries": catalog.shows_grid(conn)}
-    return {"kind": "movies", "entries": catalog.movies_grid(conn)}
+        return {"kind": "shows", "entries": catalog.shows_grid(conn, acc)}
+    return {"kind": "movies", "entries": catalog.movies_grid(conn, acc)}
 
 
 ART_SIZES = {"poster": (200, 300), "still": (400, 225)}
@@ -108,11 +126,20 @@ async def artwork(key: int, size: str, request: Request, user=Depends(require_us
     if size not in ART_SIZES:
         raise HTTPException(404)
     out = settings.thumbs_dir / "art" / f"{key}-{size}.jpg"
+    if out.exists() and not access.for_user(user).unrestricted:
+        def known() -> bool:
+            conn = db.connect(settings.db_path)
+            try:
+                return catalog.artwork_key_known(conn, key, access.for_user(user))
+            finally:
+                conn.close()
+        if not await asyncio.to_thread(known):
+            raise HTTPException(404)
     if not out.exists():
         def fetch() -> bytes | None:
             conn = db.connect(settings.db_path)
             try:
-                if not catalog.artwork_key_known(conn, key):
+                if not catalog.artwork_key_known(conn, key, access.for_user(user)):
                     return None
             finally:
                 conn.close()
@@ -140,16 +167,20 @@ async def artwork(key: int, size: str, request: Request, user=Depends(require_us
 @router.get("/api/titles")
 def api_titles(q: str = Query("", max_length=100), conn=Depends(get_db), user=Depends(require_user)):
     q = q.strip()
-    return {"results": catalog.find_titles(conn, q) if len(q) >= 2 else []}
+    return {"results": catalog.find_titles(conn, q, access=access.for_user(user)) if len(q) >= 2 else []}
 
 
 @router.get("/api/shows/{show_key}/seasons")
 def api_seasons(show_key: int, conn=Depends(get_db), user=Depends(require_user)):
+    if not access.for_user(user).can_see_show(conn, show_key):
+        raise HTTPException(404, "show not found")
     return {"seasons": catalog.seasons(conn, show_key)}
 
 
 @router.get("/api/shows/{show_key}/seasons/{season}/episodes")
 def api_episodes(show_key: int, season: int, conn=Depends(get_db), user=Depends(require_user)):
+    if not access.for_user(user).can_see_show(conn, show_key):
+        raise HTTPException(404, "show not found")
     return {"episodes": catalog.episodes(conn, show_key, season)}
 
 
@@ -164,6 +195,7 @@ def clip_page(request: Request, media_key: int, idx: int, end: int | None = None
     m = catalog.media(conn, media_key)
     if m is None:
         raise HTTPException(404, "title not found")
+    _visible_media(conn, user, media_key)
     init: dict = {"start_idx": idx, "end_idx": idx}
     if src:  # reopen a previous render with its selection, trim, captions and options
         row = conn.execute("SELECT recipe_json FROM renders WHERE id = ? AND media_key = ?", (src, media_key)).fetchone()
@@ -199,6 +231,7 @@ def api_lines(media_key: int, start: int = Query(ge=0), end: int = Query(ge=0),
               conn=Depends(get_db), user=Depends(require_user)):
     if end < start or end - start > 60:
         raise HTTPException(422, "ask for at most 60 lines")
+    _visible_media(conn, user, media_key)
     lines = index.context(conn, media_key, start, 0, end - start)
     return {"lines": [{"idx": ln.idx, "start_ms": ln.start_ms, "end_ms": ln.end_ms, "text": ln.text} for ln in lines]}
 
@@ -215,6 +248,7 @@ async def api_video_notes(media_key: int, request: Request, user=Depends(require
     def lookup():
         conn = db.connect(settings.db_path)
         try:
+            _visible_media(conn, user, media_key)
             return jobs.resolve_source(conn, settings, media_key)
         finally:
             conn.close()
@@ -241,6 +275,7 @@ async def api_frame(media_key: int, request: Request, t: int = Query(ge=0), w: i
     if w not in FRAME_WIDTHS:
         raise HTTPException(422, f"w must be one of {FRAME_WIDTHS}")
     t = round(t / 10) * 10
+    await asyncio.to_thread(_visible_media_in_thread, settings, user, media_key)
     out = settings.thumbs_dir / str(media_key) / f"{t}_{w}.jpg"
     if not out.exists():
         limit_interactive(request, user)
@@ -301,6 +336,7 @@ async def api_create_render(body: RenderIn, request: Request, user=Depends(requi
     def prepare() -> str:
         conn = db.connect(settings.db_path)
         try:
+            _visible_media(conn, user, body.media_key)
             check_render_quota(conn, settings, user)
             recipe = jobs.build_recipe(conn, jobs.ClipRequest(**body.model_dump()), settings.max_clip_ms)
             return jobs.create_render(conn, recipe, user.get("plex_id"))
@@ -325,6 +361,7 @@ async def api_preview(body: RenderIn, request: Request, user=Depends(require_use
     def prepare():
         conn = db.connect(settings.db_path)
         try:
+            _visible_media(conn, user, spec.media_key)
             recipe = jobs.build_recipe(conn, jobs.ClipRequest(**spec.model_dump()), settings.max_clip_ms)
             _, src = jobs.resolve_source(conn, settings, recipe.media_key)
             return recipe, src

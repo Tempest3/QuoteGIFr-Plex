@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from .access import EVERYTHING, Access
+
 
 @dataclass
 class Scope:
@@ -30,25 +32,26 @@ class Scope:
         return {}
 
 
-def find_titles(conn: sqlite3.Connection, q: str, limit: int = 20) -> list[dict]:
+def find_titles(conn: sqlite3.Connection, q: str, limit: int = 20, access: Access = EVERYTHING) -> list[dict]:
     """Movies and shows whose title contains q (case-insensitive)."""
     like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    ok, a = access.clause()
     rows = conn.execute(
-        """
+        f"""
         SELECT * FROM (
             SELECT 'movie' AS kind, rating_key AS key, title, year,
                    (sub_status = 'indexed') AS searchable, 1 AS items
-            FROM media WHERE kind = 'movie' AND title LIKE ? ESCAPE '\\'
+            FROM media m WHERE kind = 'movie' AND title LIKE ? ESCAPE '\\' AND {ok}
             UNION ALL
             SELECT 'show', show_key, show_title, NULL,
                    SUM(sub_status = 'indexed') > 0, COUNT(*)
-            FROM media WHERE kind = 'episode' AND show_title LIKE ? ESCAPE '\\'
+            FROM media m WHERE kind = 'episode' AND show_title LIKE ? ESCAPE '\\' AND {ok}
             GROUP BY show_key
         )
         ORDER BY (title LIKE ? ESCAPE '\\') DESC, title COLLATE NOCASE
         LIMIT ?
         """,
-        (like, like, like[1:], limit),
+        (like, *a, like, *a, like[1:], limit),
     ).fetchall()
     return [dict(r) for r in rows]
 
@@ -113,20 +116,22 @@ _SORT = """lower(CASE WHEN {c} LIKE 'The %' THEN substr({c}, 5)
                       WHEN {c} LIKE 'A %' THEN substr({c}, 3) ELSE {c} END)"""
 
 
-def movies_grid(conn: sqlite3.Connection) -> list[dict]:
+def movies_grid(conn: sqlite3.Connection, access: Access = EVERYTHING) -> list[dict]:
+    ok, a = access.clause()
     rows = conn.execute(
         "SELECT rating_key AS key, title, year, sub_status = 'indexed' AS searchable, playable"
-        f" FROM media WHERE kind = 'movie' ORDER BY {_SORT.format(c='title')}, year"
+        f" FROM media m WHERE kind = 'movie' AND {ok} ORDER BY {_SORT.format(c='title')}, year", a
     ).fetchall()
     return [dict(r) for r in rows]
 
 
-def shows_grid(conn: sqlite3.Connection) -> list[dict]:
+def shows_grid(conn: sqlite3.Connection, access: Access = EVERYTHING) -> list[dict]:
+    ok, a = access.clause()
     rows = conn.execute(
         "SELECT show_key AS key, show_title AS title, COUNT(*) AS episodes,"
         " COUNT(DISTINCT season) AS seasons, SUM(sub_status = 'indexed') > 0 AS searchable"
-        " FROM media WHERE kind = 'episode' GROUP BY show_key"
-        f" ORDER BY {_SORT.format(c='show_title')}"
+        f" FROM media m WHERE kind = 'episode' AND {ok} GROUP BY show_key"
+        f" ORDER BY {_SORT.format(c='show_title')}", a
     ).fetchall()
     return [dict(r) for r in rows]
 
@@ -140,11 +145,10 @@ def season_grid(conn: sqlite3.Connection, show_key: int) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def artwork_key_known(conn: sqlite3.Connection, key: int) -> bool:
-    """Only proxy artwork for items we know: a movie/episode, a show or a season."""
+def artwork_key_known(conn: sqlite3.Connection, key: int, access: Access = EVERYTHING) -> bool:
+    """Only proxy artwork for items we know (and this user may see): a movie/episode, a show or a season."""
+    ok, a = access.clause()
     return conn.execute(
-        "SELECT EXISTS(SELECT 1 FROM media WHERE rating_key = ?1)"
-        " OR EXISTS(SELECT 1 FROM media WHERE show_key = ?1)"
-        " OR EXISTS(SELECT 1 FROM media WHERE season_key = ?1)",
-        (key,),
+        f"SELECT EXISTS(SELECT 1 FROM media m WHERE (rating_key = ? OR show_key = ? OR season_key = ?) AND {ok})",
+        (key, key, key, *a),
     ).fetchone()[0] == 1

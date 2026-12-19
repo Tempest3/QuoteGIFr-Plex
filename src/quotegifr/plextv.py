@@ -57,8 +57,11 @@ class PlexTV:
         return {"id": int(d["id"]), "username": d.get("username") or d.get("title") or "plex user",
                 "thumb": d.get("thumb")}
 
-    def can_access_server(self, token: str, machine_id: str) -> bool:
-        """True if the account owns or has been shared the server with this machineIdentifier."""
+    def server_token(self, token: str, machine_id: str) -> str | None:
+        """The account's own access token for the server with this machineIdentifier, or None if
+        the server isn't shared with them. Requests made with it see only what they were shared."""
         resources = self._get("/api/v2/resources", token, includeHttps=1, includeRelay=0)
-        return any(r.get("clientIdentifier") == machine_id and "server" in (r.get("provides") or "")
-                   for r in resources)
+        for r in resources:
+            if r.get("clientIdentifier") == machine_id and "server" in (r.get("provides") or ""):
+                return r.get("accessToken") or None
+        return None

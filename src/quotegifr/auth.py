@@ -19,7 +19,7 @@ import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from . import catalog, indexer, publish
+from . import access, catalog, indexer, publish
 from .config import Settings
 from .deps import get_db, get_settings
 from .plex import PlexClient
@@ -140,6 +140,13 @@ def require_user(request: Request, conn: sqlite3.Connection = Depends(get_db),
             raise HTTPException(403, "your account is not approved")
         raise AuthRedirect("/pending")
     user = dict(row)
+    if access.needs_refresh(conn, user, settings.access_max_age_days):
+        # What's shared with them is only known from a fresh sign-in (their token isn't kept).
+        request.session.pop("uid", None)
+        if _wants_json(request):
+            raise HTTPException(401, "please sign in again")
+        nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        raise AuthRedirect("/login?error=recheck&next=" + quote(nxt, safe=""))
     user["pending"] = (conn.execute("SELECT COUNT(*) FROM users WHERE status = 'pending'").fetchone()[0]
                        if row["is_admin"] else 0)
     request.state.user = user
@@ -210,13 +217,25 @@ def auth_callback(request: Request, conn: sqlite3.Connection = Depends(get_db),
         account = plextv.user(token)
         server: ServerInfo = request.app.state.server_info
         is_owner = account["id"] == server.owner_id()
-        if not is_owner and settings.require_server_access and not plextv.can_access_server(token, server.machine_id()):
-            log.info("sign-in refused for %s: no access to this Plex server", account["username"])
-            return RedirectResponse("/login?error=noaccess", 303)
+        grants = None
+        if not is_owner:
+            server_token = plextv.server_token(token, server.machine_id())
+            if server_token:
+                # List the libraries as this user: Plex applies whatever was shared with them.
+                plex = request.app.state.plex_as_user(server_token)
+                try:
+                    grants = access.compute_grants(conn, plex)
+                finally:
+                    plex.close()
+            elif settings.require_server_access:
+                log.info("sign-in refused for %s: no access to this Plex server", account["username"])
+                return RedirectResponse("/login?error=noaccess", 303)
+            else:
+                grants = ([("all", 0)], "everything (REQUIRE_SERVER_ACCESS is off)")
     except httpx.HTTPError as e:
         log.warning("plex.tv sign-in failed: %s", e)
         return RedirectResponse("/login?error=plex", 303)
-    # The user's token goes out of scope here; it is never stored.
+    # The user's tokens go out of scope here; they are never stored.
 
     with conn:
         conn.execute(
@@ -228,6 +247,9 @@ def auth_callback(request: Request, conn: sqlite3.Connection = Depends(get_db),
             (account["id"], account["username"], account["thumb"],
              "approved" if is_owner else "pending", 1 if is_owner else 0),
         )
+    if grants is not None:
+        access.store_grants(conn, account["id"], *grants)
+        log.info("%s can see: %s", account["username"], grants[1])
     request.session.clear()
     request.session["uid"] = account["id"]
     status = conn.execute("SELECT status FROM users WHERE plex_id = ?", (account["id"],)).fetchone()[0]
