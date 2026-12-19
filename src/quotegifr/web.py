@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import shutil
 import sqlite3
 from typing import Iterator
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import catalog, db, index, janitor, jobs, render
+from . import catalog, db, index, janitor, jobs, publish, render
 from .auth import check_render_quota, limit_interactive, require_user
 from .config import Settings
 from .deps import get_db, get_settings
@@ -335,8 +336,12 @@ def preview_file(key: str, request: Request, user=Depends(require_user)):
     return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, max-age=3600"})
 
 
+def _valid_rid(rid: str) -> bool:
+    return len(rid) == 32 and all(c in "0123456789abcdef" for c in rid)
+
+
 def _render_row(settings: Settings, rid: str) -> sqlite3.Row | None:
-    if not (len(rid) == 32 and all(c in "0123456789abcdef" for c in rid)):
+    if not _valid_rid(rid):
         return None
     conn = db.connect(settings.db_path)
     try:
@@ -355,7 +360,10 @@ async def _ensure_output(request: Request, row: sqlite3.Row) -> str:
     status = row["status"]
     if status == "done" and row["published_url"]:
         return status  # lives on R2; the local copy is only a cache
-    if status == "done" and not jobs.output_path(settings, row["id"], row["fmt"]).exists():
+    cached = jobs.output_path(settings, row["id"], row["fmt"]).exists()
+    if status == "done" and cached and row["r2_evicted_at"]:
+        request.app.state.render_queue.republish(row["id"])  # evicted from R2 to make room: put it back
+    if status == "done" and not cached:  # evicted locally (and from R2, if it was there): re-render
         try:
             request.app.state.render_queue.submit(row["id"])
             status = "queued"
@@ -375,8 +383,8 @@ async def api_render_status(rid: str, request: Request):
     status = await _ensure_output(request, row)
     out = {"id": rid, "status": status, "error": row["error"], "bytes": row["bytes"], "fmt": row["fmt"],
            "page": f"/r/{rid}"}
-    if status == "done":
-        out["file"] = row["published_url"] or f"/r/{rid}.{row['fmt']}"
+    if status == "done":  # "file" is what the share page shows: its loads aren't counted as hits
+        out["file"] = (row["published_url"] or f"/r/{rid}.{row['fmt']}") + "?from=page"
         out["link"] = _file_link(request, row)
     return out
 
@@ -394,12 +402,34 @@ def _download_name(rid: str, fmt: str) -> str:
     return f"quotegifr-{rid[:8]}.{fmt}"
 
 
+def _hit(settings: Settings, rid: str) -> bool:
+    conn = db.connect(settings.db_path)
+    try:
+        return publish.record_hit(conn, rid)
+    finally:
+        conn.close()
+
+
+@router.post("/api/hits/{rid}", status_code=204)
+async def api_hit(rid: str, request: Request, x_hit_key: str = Header("")):
+    """View count from the Cloudflare Worker in front of the R2 bucket (it serves those files itself)."""
+    key = request.app.state.settings.hit_key.get_secret_value()
+    if not key or not hmac.compare_digest(x_hit_key.encode(), key.encode()):
+        raise HTTPException(403)
+    if not _valid_rid(rid) or not await asyncio.to_thread(_hit, request.app.state.settings, rid):
+        raise HTTPException(404)
+    return Response(status_code=204)
+
+
 @router.get("/r/{rid}.{fmt}")
-async def result_file(rid: str, fmt: str, request: Request, download: bool = False):
+async def result_file(rid: str, fmt: str, request: Request, download: bool = False,
+                      from_: str = Query("", alias="from")):
     settings: Settings = request.app.state.settings
     row = await asyncio.to_thread(_render_row, settings, rid)
     if row is None or row["fmt"] != fmt:
         raise HTTPException(404)
+    if from_ != "page":  # the share page's own <img> isn't a view of the clip
+        await asyncio.to_thread(_hit, settings, rid)
     path = jobs.output_path(settings, rid, fmt)
     if row["published_url"]:
         if not download:
@@ -414,6 +444,8 @@ async def result_file(rid: str, fmt: str, request: Request, download: bool = Fal
             return Response(r.content, media_type=jobs.MEDIA_TYPES[fmt], headers={
                 "Content-Disposition": f'attachment; filename="{_download_name(rid, fmt)}"',
                 "Cache-Control": "public, max-age=86400"})
+    if row["r2_evicted_at"] and path.exists():
+        request.app.state.render_queue.republish(rid)
     if not path.exists():
         await _ensure_output(request, row)
         try:
@@ -435,6 +467,8 @@ async def result_page(rid: str, request: Request):
     row = await asyncio.to_thread(_render_row, request.app.state.settings, rid)
     if row is None:
         raise HTTPException(404, "not found")
+    if row["status"] == "done" and request.session.get("uid") != row["user_id"]:
+        await asyncio.to_thread(_hit, request.app.state.settings, rid)  # someone else opened it
     status = await _ensure_output(request, row)
     label = catalog.label(row) if row["kind"] else "a title no longer in the library"
     recipe = json.loads(row["recipe_json"])
@@ -445,8 +479,8 @@ async def result_page(rid: str, request: Request):
     local = f"/r/{rid}.{row['fmt']}"
     return _templates(request).TemplateResponse(request, "result.html", {
         "r": row, "status": status, "label": label, "quote": quote, "edit_url": edit_url,
-        "file_url": row["published_url"] or local,
+        "file_url": (row["published_url"] or local) + "?from=page",
         "abs_file_url": _file_link(request, row),
-        "download_url": local + "?download=1",
+        "download_url": local + "?download=1&from=page",
         "public_url": public_url,
     })

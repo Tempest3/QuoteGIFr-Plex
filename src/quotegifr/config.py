@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     r2_public_base_url: str = ""
     # Stop publishing new clips past this much (the R2 free tier is 10 GB); they're served locally instead.
     r2_max_gb: float = Field(9.0, gt=0)
+    # Shared secret the gifs.<domain> Worker sends with view counts (POST /api/hits/{id}). Empty = off.
+    hit_key: SecretStr = SecretStr("")
 
     # Disk budget (local caches only; published GIFs live in R2)
     render_cache_max_mb: int = 2048
@@ -70,6 +72,7 @@ class Settings(BaseSettings):
     plex_timeout_s: int = 60
 
     @field_validator("r2_account_id", "r2_access_key_id", "r2_bucket", "r2_public_base_url", "r2_secret_access_key",
+                     "hit_key",
                      mode="before")
     @classmethod
     def _strip(cls, v):

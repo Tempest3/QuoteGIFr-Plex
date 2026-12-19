@@ -33,7 +33,8 @@
   <Config Name="R2_SECRET_ACCESS_KEY" Target="R2_SECRET_ACCESS_KEY" Default="" Type="Variable" Display="always" Required="false" Mask="true" Description="R2 API token secret."/>
   <Config Name="R2_BUCKET" Target="R2_BUCKET" Default="" Type="Variable" Display="always" Required="false"/>
   <Config Name="R2_PUBLIC_BASE_URL" Target="R2_PUBLIC_BASE_URL" Default="" Type="Variable" Display="always" Required="false" Description="Custom domain connected to the bucket, e.g. https://gifs.example.com"/>
-  <Config Name="R2_MAX_GB" Target="R2_MAX_GB" Default="9" Type="Variable" Display="advanced" Required="false" Description="Stop publishing past this much (the R2 free tier is 10 GB)."/>
+  <Config Name="R2_MAX_GB" Target="R2_MAX_GB" Default="9" Type="Variable" Display="advanced" Required="false" Description="R2 storage cap (the free tier is 10 GB). When full, the clips accessed longest ago are taken off R2 and made again if opened."/>
+  <Config Name="HIT_KEY" Target="HIT_KEY" Default="" Type="Variable" Display="always" Required="false" Mask="true" Description="Shared secret for view counts from the gifs Cloudflare Worker (same value as the Worker's HIT_KEY). Empty = off."/>
   <Config Name="PUID" Target="PUID" Default="99" Type="Variable" Display="advanced" Required="false">99</Config>
   <Config Name="PGID" Target="PGID" Default="100" Type="Variable" Display="advanced" Required="false">100</Config>
 </Container>

@@ -264,7 +264,8 @@ def admin_page(request: Request, admin: dict = Depends(require_admin), conn: sql
     stats = indexer.library_stats(conn)
     settings: Settings = request.app.state.settings
     clips = conn.execute(
-        "SELECT r.id, r.status, r.bytes, r.created_at, r.published_url, r.publish_error,"
+        "SELECT r.id, r.status, r.bytes, r.created_at, r.published_url, r.publish_error, r.r2_evicted_at,"
+        " r.hit_count, r.last_hit_at,"
         " json_extract(r.recipe_json, '$.fmt') AS fmt, u.username, m.kind, m.title, m.year, m.show_title,"
         " m.season, m.episode FROM renders r LEFT JOIN users u ON u.plex_id = r.user_id"
         " LEFT JOIN media m ON m.rating_key = r.media_key ORDER BY r.created_at DESC LIMIT 50"

@@ -1,0 +1,15 @@
+# Optional: deploy with `npx wrangler deploy` instead of pasting gifs-worker.js into the dashboard.
+name = "quotegifr-gifs"
+main = "gifs-worker.js"
+compatibility_date = "2026-12-01"
+
+routes = [{ pattern = "gifs.quotegifr.com", custom_domain = true }]
+
+[vars]
+APP_URL = "https://www.quotegifr.com"
+
+# HIT_KEY is a secret: `npx wrangler secret put HIT_KEY`
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "quotegifr"

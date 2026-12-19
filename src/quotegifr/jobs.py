@@ -168,10 +168,18 @@ class RenderQueue:
             finally:
                 shutil.rmtree(work, ignore_errors=True)
 
-    def _publish(self, rid: str) -> None:
+    def republish(self, rid: str) -> None:
+        """Put a clip that was evicted from R2 back, from its still-cached local file (in the background)."""
+        if not self.publisher or rid in self._tasks:
+            return
+        task = asyncio.create_task(asyncio.to_thread(self._publish, rid, False))
+        self._tasks[rid] = task
+        task.add_done_callback(lambda _t: self._tasks.pop(rid, None) if self._tasks.get(rid) is _t else None)
+
+    def _publish(self, rid: str, rendering: bool = True) -> None:
         conn = db.connect(self.settings.db_path)
         try:
-            publish.publish_render(conn, self.settings, self.publisher, rid, rendering=True)
+            publish.publish_render(conn, self.settings, self.publisher, rid, rendering=rendering)
         except publish.PublishError:
             pass  # already logged and recorded; retried by the janitor loop
         except Exception:  # noqa: BLE001 - the clip still works locally; retried later

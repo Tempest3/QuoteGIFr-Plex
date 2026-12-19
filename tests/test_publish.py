@@ -73,13 +73,68 @@ def test_publish_retry_cap_and_delete(tmp_path):
     assert headers["cache-control"] == "public, max-age=31536000, immutable"
     assert publish.usage(c) == {"count": 1, "bytes": 1000}
 
-    _, rid2 = _done_render(s, "b" * 32, size=1500)  # would go past the 2 KB cap
-    assert publish.publish_render(c, s, pub, rid2) is None
-    assert "cap" in c.execute("SELECT publish_error FROM renders WHERE id = ?", (rid2,)).fetchone()[0]
+    _, big = _done_render(s, "f" * 32, size=2500)  # bigger than the whole 2 KB cap
+    assert publish.publish_render(c, s, pub, big) is None
+    assert "cap" in c.execute("SELECT publish_error FROM renders WHERE id = ?", (big,)).fetchone()[0]
+    assert f"g/{rid}.gif" in fake.objects  # nothing was evicted for it
 
     assert publish.delete_render(c, s, pub, rid)
     assert fake.objects == {} and not (s.renders_dir / f"{rid}.gif").exists()
     assert c.execute("SELECT COUNT(*) FROM renders WHERE id = ?", (rid,)).fetchone()[0] == 0
+
+
+def test_full_r2_evicts_longest_unaccessed(tmp_path):
+    _, s = _app(tmp_path, r2_max_gb=0.000003)  # 3 KB cap
+    _seed(s)
+    fake = FakeR2()
+    pub = _publisher(fake)
+    c, a = _done_render(s, "a" * 32)
+    _, b = _done_render(s, "b" * 32)
+    _, d = _done_render(s, "d" * 32)
+    # a: made long ago but accessed recently. b: made last week, never accessed. d: accessed a month ago.
+    for rid, made, hit in ((a, "2026-09-01", "2026-12-17"), (b, "2026-12-12", None), (d, "2026-10-01", "2026-11-19")):
+        assert publish.publish_render(c, s, pub, rid)
+        with c:
+            c.execute("UPDATE renders SET created_at = ?, last_hit_at = ? WHERE id = ?", (made, hit, rid))
+    _, e = _done_render(s, "e" * 32, size=1500)  # needs two clips' worth of room: d, then b go
+
+    assert publish.publish_render(c, s, pub, e)
+    assert sorted(fake.objects) == [f"g/{a}.gif", f"g/{e}.gif"]
+    rows = {r["id"]: r for r in c.execute("SELECT * FROM renders")}
+    assert rows[b]["published_url"] is None and rows[b]["r2_evicted_at"] and rows[d]["r2_evicted_at"]
+    assert rows[a]["r2_evicted_at"] is None and publish.usage(c)["bytes"] == 2500
+    # evicted clips aren't pushed straight back by the retry loop (that would just evict others)
+    assert publish.retry_pending(c, s, pub) == 0
+
+
+def test_evicted_clip_comes_back_when_opened(tmp_path):
+    app, s = _app(tmp_path, dev_auth_bypass=True, r2_max_gb=0.000003)
+    _seed(s)
+    fake = FakeR2()
+    c, rid = _done_render(s)
+    with c:
+        c.execute("UPDATE renders SET r2_evicted_at = CURRENT_TIMESTAMP WHERE id = ?", (rid,))
+    with TestClient(app) as client:
+        q = app.state.render_queue
+        q.publisher = _publisher(fake)
+        # still in the local cache: served from here and uploaded again in the background
+        assert client.get(f"/r/{rid}.gif").status_code == 200
+        for _ in range(50):
+            if f"g/{rid}.gif" in fake.objects:
+                break
+            time.sleep(0.05)
+        row = c.execute("SELECT * FROM renders WHERE id = ?", (rid,)).fetchone()
+        assert row["published_url"] == f"https://gifs.example.com/g/{rid}.gif" and row["r2_evicted_at"] is None
+        assert row["hit_count"] == 1 and row["last_hit_at"]
+
+        # gone from both: opening it re-renders from the stored recipe
+        with c:
+            c.execute("UPDATE renders SET published_url = NULL, r2_evicted_at = CURRENT_TIMESTAMP WHERE id = ?", (rid,))
+        (s.renders_dir / f"{rid}.gif").unlink()
+        submitted = []
+        q.submit = lambda r: submitted.append(r)
+        assert client.get(f"/api/renders/{rid}").json()["status"] == "queued"
+        assert submitted == [rid]
 
 
 def test_published_clip_redirects_and_survives_eviction(tmp_path):
@@ -98,7 +153,7 @@ def test_published_clip_redirects_and_survives_eviction(tmp_path):
         assert f'og:image" content="https://gifs.example.com/g/{rid}.gif"' in page
         assert f'id="file-link" type="text" readonly value="https://gifs.example.com/g/{rid}.gif"' in page
         assert st["link"] == f"https://gifs.example.com/g/{rid}.gif"
-        assert f'href="/r/{rid}.gif?download=1"' in page
+        assert f'href="/r/{rid}.gif?download=1&amp;from=page"' in page
         assert not (s.renders_dir / f"{rid}.gif").exists()  # no pointless re-render
         assert "1 clip," in client.get("/admin").text or "R2 publishing is off" in client.get("/admin").text
 
@@ -143,3 +198,47 @@ def test_new_render_is_published_before_done(tmp_path):
     pub = _publisher(fake)
     assert publish.publish_render(c, s, pub, rid) is None  # not done yet, and not called from the renderer
     assert publish.publish_render(c, s, pub, rid, rendering=True) == f"https://gifs.example.com/g/{rid}.gif"
+
+
+def test_hits_are_counted_per_day_and_skip_the_creators_own_page(tmp_path):
+    app, s = _app(tmp_path, hit_key=" k3y ")
+    _seed(s)
+    c, rid = _done_render(s)
+    with c:
+        c.execute("INSERT INTO users (plex_id, username, status) VALUES (7, 'maker', 'approved')")
+        c.execute("UPDATE renders SET user_id = 7, published_url = ? WHERE id = ?",
+                  (f"https://gifs.example.com/g/{rid}.gif", rid))
+    hits = lambda: c.execute("SELECT hit_count FROM renders WHERE id = ?", (rid,)).fetchone()[0]
+    with TestClient(app) as client:
+        # the Worker's report, which needs the shared key
+        assert client.post(f"/api/hits/{rid}").status_code == 403
+        assert client.post(f"/api/hits/{rid}", headers={"x-hit-key": "nope"}).status_code == 403
+        assert client.post(f"/api/hits/{rid}", headers={"x-hit-key": "k3y"}).status_code == 204
+        assert client.post(f"/api/hits/{'0' * 32}", headers={"x-hit-key": "k3y"}).status_code == 404
+        assert hits() == 1
+        # the file through this server counts; the share page's own <img> doesn't
+        assert client.get(f"/r/{rid}.gif", follow_redirects=False).status_code == 302
+        assert client.get(f"/r/{rid}.gif?from=page", follow_redirects=False).status_code == 302
+        assert hits() == 2
+        # someone other than the creator opening the share page counts, and its <img> is marked
+        page = client.get(f"/r/{rid}").text
+        assert f'src="https://gifs.example.com/g/{rid}.gif?from=page"' in page
+        assert f'og:image" content="https://gifs.example.com/g/{rid}.gif"' in page
+        assert hits() == 3
+    app2, _ = _app(tmp_path, dev_auth_bypass=True)
+    with TestClient(app2) as client:
+        assert '<td title="last viewed ' in client.get("/admin").text and ">3</td>" in client.get("/admin").text
+    row = c.execute("SELECT * FROM render_hits").fetchall()
+    assert [(r["render_id"], r["hits"]) for r in row] == [(rid, 3)] and len(row[0]["day"]) == 10
+    assert c.execute("SELECT last_hit_at FROM renders WHERE id = ?", (rid,)).fetchone()[0]
+    # deleting a clip removes its history too
+    assert publish.delete_render(c, s, _publisher(FakeR2()), rid)
+    assert c.execute("SELECT COUNT(*) FROM render_hits").fetchone()[0] == 0
+
+
+def test_hit_endpoint_is_off_without_a_key(tmp_path):
+    app, s = _app(tmp_path)
+    _seed(s)
+    _, rid = _done_render(s)
+    with TestClient(app) as client:
+        assert client.post(f"/api/hits/{rid}", headers={"x-hit-key": ""}).status_code == 403

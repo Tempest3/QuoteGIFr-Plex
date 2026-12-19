@@ -43,7 +43,8 @@ Shared result pages (`/r/<id>`) and their files are public so they can be pasted
 | `PUBLIC_URL` | `http://localhost:8080` | External URL; `https://` enables secure cookies |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | empty | Cloudflare R2 bucket and an API token scoped to it (Object Read & Write). All set = finished clips are uploaded |
 | `R2_PUBLIC_BASE_URL` | empty | Custom domain on the bucket, e.g. `https://gifs.example.com`; share links point here |
-| `R2_MAX_GB` | `9` | Stop publishing past this (free tier is 10 GB); later clips are served locally |
+| `R2_MAX_GB` | `9` | R2 storage cap (free tier is 10 GB). When full, the clips accessed longest ago (or, if never accessed, made longest ago) are removed from R2; opening one again re-renders and re-publishes it |
+| `HIT_KEY` | empty | Shared secret for view counts sent by the Worker in `cloudflare/` in front of the bucket. Empty = the hit endpoint is off |
 | `SESSION_SECRET` | random, saved in `/config` | |
 | `REQUIRE_SERVER_ACCESS` | `true` | Only Plex accounts that own or were shared the server may request access |
 | `RENDER_RATE_PER_HOUR` | `30` | Clips per user per hour (admins exempt) |

@@ -153,11 +153,11 @@ def publish_render(conn, settings, publisher: R2Publisher, rid: str, rendering: 
     if not path.exists():
         return None
     size = path.stat().st_size
-    if usage(conn)["bytes"] + size > settings.r2_max_gb * 1e9:
-        _fail(conn, rid, "R2 storage cap reached (R2_MAX_GB); served from this server instead")
-        return None
     key = R2Publisher.key_for(rid, row["fmt"])
     try:
+        if not make_room(conn, settings, publisher, size, keep=rid):
+            _fail(conn, rid, "larger than the whole R2 storage cap (R2_MAX_GB); served from this server instead")
+            return None
         url = publisher.put_file(path, key, MEDIA_TYPES[row["fmt"]], f"quotegifr-{rid[:8]}.{row['fmt']}")
     except PublishUnreachable as e:
         log.warning("publishing %s failed: %s", rid, e)
@@ -170,9 +170,54 @@ def publish_render(conn, settings, publisher: R2Publisher, rid: str, rendering: 
         return None
     with conn:
         conn.execute("UPDATE renders SET published_url = ?, published_at = CURRENT_TIMESTAMP, publish_error = NULL,"
-                     " publish_attempts = publish_attempts + 1 WHERE id = ?", (url, rid))
+                     " publish_attempts = publish_attempts + 1, r2_evicted_at = NULL WHERE id = ?", (url, rid))
     log.info("published %s (%d KB)", rid, size // 1024)
     return url
+
+
+def make_room(conn, settings, publisher: R2Publisher, size: int, keep: str | None = None) -> bool:
+    """Free R2 space for `size` more bytes by evicting the published clips accessed longest ago
+    (never-accessed clips count from when they were made).
+
+    Evicted clips keep their row (the recipe), so opening one again re-renders and re-publishes it.
+    Returns False if `size` alone is over the cap.
+    """
+    cap = settings.r2_max_gb * 1e9
+    if size > cap:
+        return False
+    used = usage(conn)["bytes"]
+    if used + size <= cap:
+        return True
+    victims = conn.execute(
+        "SELECT id, bytes, json_extract(recipe_json, '$.fmt') AS fmt FROM renders"
+        " WHERE published_url IS NOT NULL AND id IS NOT ?"
+        " ORDER BY COALESCE(last_hit_at, created_at), created_at", (keep,))
+    for v in victims.fetchall():
+        if used + size <= cap:
+            break
+        evict(conn, publisher, v["id"], v["fmt"])
+        used -= v["bytes"] or 0
+    return used + size <= cap
+
+
+def evict(conn, publisher: R2Publisher, rid: str, fmt: str) -> None:
+    """Take a clip off R2 to make room, keeping its recipe so it can be made again on demand."""
+    publisher.delete(R2Publisher.key_for(rid, fmt))
+    with conn:
+        conn.execute("UPDATE renders SET published_url = NULL, published_at = NULL, publish_error = NULL,"
+                     " publish_attempts = 0, r2_evicted_at = CURRENT_TIMESTAMP WHERE id = ?", (rid,))
+    log.info("evicted %s from R2 to make room (re-made when opened again)", rid)
+
+
+def record_hit(conn, rid: str) -> bool:
+    """Count one access of a clip's file. Returns False if there's no such clip."""
+    with conn:
+        n = conn.execute("UPDATE renders SET hit_count = hit_count + 1, last_hit_at = CURRENT_TIMESTAMP"
+                         " WHERE id = ?", (rid,)).rowcount
+        if n:
+            conn.execute("INSERT INTO render_hits (render_id, day, hits) VALUES (?, date('now'), 1)"
+                         " ON CONFLICT (render_id, day) DO UPDATE SET hits = hits + 1", (rid,))
+    return bool(n)
 
 
 def _fail(conn, rid: str, error: str) -> None:
@@ -186,7 +231,7 @@ def retry_pending(conn, settings, publisher: R2Publisher, limit: int = 10) -> in
     while their cached file still exists. Returns how many were published."""
     rows = conn.execute(
         "SELECT id, json_extract(recipe_json, '$.fmt') AS fmt FROM renders"
-        " WHERE status = 'done' AND published_url IS NULL AND publish_attempts < ?"
+        " WHERE status = 'done' AND published_url IS NULL AND r2_evicted_at IS NULL AND publish_attempts < ?"
         " ORDER BY created_at DESC LIMIT 200", (MAX_ATTEMPTS,)).fetchall()
     done = 0
     for r in rows:
@@ -199,8 +244,6 @@ def retry_pending(conn, settings, publisher: R2Publisher, limit: int = 10) -> in
                 break  # try again next pass
             if url:
                 done += 1
-            elif usage(conn)["bytes"] > settings.r2_max_gb * 1e9 * 0.99:
-                break
     return done
 
 
