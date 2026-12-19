@@ -120,11 +120,12 @@ def test_evicted_clip_comes_back_when_opened(tmp_path):
         q.publisher = _publisher(fake)
         # still in the local cache: served from here and uploaded again in the background
         assert client.get(f"/r/{rid}.gif").status_code == 200
-        for _ in range(50):
-            if f"g/{rid}.gif" in fake.objects:
+        # The upload runs in the background; wait for its database update, not just the file.
+        for _ in range(200):
+            row = c.execute("SELECT * FROM renders WHERE id = ?", (rid,)).fetchone()
+            if row["published_url"]:
                 break
             time.sleep(0.05)
-        row = c.execute("SELECT * FROM renders WHERE id = ?", (rid,)).fetchone()
         assert row["published_url"] == f"https://gifs.example.com/g/{rid}.gif" and row["r2_evicted_at"] is None
         assert row["hit_count"] == 1 and row["last_hit_at"]
 
