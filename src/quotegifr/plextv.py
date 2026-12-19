@@ -48,3 +48,23 @@ class PlexTV:
             if r.get("clientIdentifier") == machine_id and "server" in (r.get("provides") or ""):
                 return r.get("accessToken") or None
         return None
+
+    def granted_items(self, owner_token: str, machine_id: str) -> dict[int, list[dict]]:
+        """Titles given to people one by one with Plex's "Grant access" (not whole libraries),
+        per plex.tv user id: [{"type": "show"|"movie"|..., "key": rating key, "title": ...}].
+        Needs the server owner's token. Only accepted shares of this server are included."""
+        out: dict[int, list[dict]] = {}
+        for src in self._get("/api/v2/shared_sources/owned", owner_token):
+            if src.get("status") != "accepted" or src.get("origin") != f"server://{machine_id}":
+                continue
+            items = out.setdefault(int(src["invited"]["id"]), [])
+            for it in src.get("sharedItems") or []:
+                uri = it.get("uri") or ""
+                if it.get("status") != "accepted" or "/library/metadata/" not in uri:
+                    continue
+                try:
+                    key = int(uri.rsplit("/library/metadata/", 1)[1].split("/")[0])
+                except ValueError:
+                    continue
+                items.append({"type": it.get("type"), "key": key, "title": it.get("title") or ""})
+        return out

@@ -139,3 +139,38 @@ def test_admins_are_not_limited(app):
         owner.post(f"/admin/users/{FRIEND}", data={"action": "make_admin"})
         assert "Other Show" in friend.get("/?tab=shows").text
         assert "everything (admin)" in owner.get("/admin").text
+
+
+GRANTEE, OUTSIDER = 5, 6
+
+
+def test_grant_access_titles_are_added(app):
+    """Like the real server: a "Grant access" user's own token lists no libraries at all, and
+    their titles only appear in the owner's share list on plex.tv."""
+    import test_auth
+    test_auth.ACCOUNTS["tok-grantee"] = (GRANTEE, "grantee")
+    test_auth.ACCOUNTS["tok-outsider"] = (OUTSIDER, "outsider")
+    test_auth.GRANTED.update({
+        GRANTEE: [{"type": "show", "key": 100, "title": "Teen Wolf"},
+                  {"type": "movie", "key": 2, "title": "Secret Movie"},
+                  {"type": "season", "key": 201, "title": "Season 1"}],   # not supported: left out
+        OUTSIDER: [{"type": "movie", "key": 1, "title": "Robot Movie"}],  # server not in their resources
+    })
+    try:
+        with TestClient(app) as grantee, TestClient(app) as outsider, TestClient(app) as owner:
+            assert sign_in(grantee, "tok-grantee").headers["location"] == "/pending"
+            assert sign_in(outsider, "tok-outsider").headers["location"] == "/pending"
+            conn = _approve(app, GRANTEE, OUTSIDER)
+            shows, movies = grantee.get("/?tab=shows").text, grantee.get("/?tab=movies").text
+            assert "Teen Wolf" in shows and "Other Show" not in shows
+            assert "Secret Movie" in movies and "Robot Movie" not in movies
+            assert grantee.get("/clip/20/0").status_code == 404  # season grant not widened to Other Show
+            assert grantee.get("/clip/2/0").status_code == 200
+            assert "Robot Movie" in outsider.get("/?tab=movies").text
+            sign_in(owner, "tok-owner")
+            admin = owner.get("/admin").text
+            assert "Secret Movie, Teen Wolf" in admin and "Robot Movie" in admin
+            assert sorted(tuple(r) for r in conn.execute(
+                "SELECT kind, key FROM user_access WHERE plex_id = ?", (GRANTEE,))) == [("movie", 2), ("show", 100)]
+    finally:
+        test_auth.GRANTED.clear()

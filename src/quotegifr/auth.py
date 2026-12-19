@@ -225,13 +225,19 @@ def auth_token(request: Request, token: str = Form(""), nonce: str = Form(""), n
         grants = None
         if not is_owner:
             server_token = plextv.server_token(token, server.machine_id())
+            # Titles given to them one by one ("Grant access"), from the owner's share list.
+            granted = plextv.granted_items(settings.plex_token.get_secret_value(), server.machine_id())
+            one_by_one, more = access.item_grants(granted.get(account["id"], []))
             if server_token:
                 # List the libraries as this user: Plex applies whatever was shared with them.
                 plex = request.app.state.plex_as_user(server_token)
                 try:
-                    grants = access.compute_grants(conn, plex)
+                    lib_grants, names = access.compute_grants(conn, plex)
                 finally:
                     plex.close()
+                grants = (lib_grants + one_by_one, access.summarize(names + more))
+            elif one_by_one:
+                grants = (one_by_one, access.summarize(more))
             elif settings.require_server_access:
                 log.info("sign-in refused for %s: no access to this Plex server", account["username"])
                 return RedirectResponse("/login?error=noaccess", 303)

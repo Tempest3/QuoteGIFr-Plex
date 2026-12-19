@@ -34,7 +34,16 @@ class FakePlexTV:
 
     def server_token(self, token, machine_id):
         assert machine_id == "MACHINE"
-        return {"tok-owner": "srv-owner", "tok-friend": "srv-friend", "tok-pal": "srv-pal"}.get(token)
+        return {"tok-owner": "srv-owner", "tok-friend": "srv-friend", "tok-pal": "srv-pal",
+                "tok-grantee": "srv-grantee"}.get(token)
+
+    def granted_items(self, owner_token, machine_id):
+        assert owner_token == "admin-token" and machine_id == "MACHINE"
+        return {uid: list(items) for uid, items in GRANTED.items()}
+
+
+# Titles given one by one with Plex's "Grant access", per plex.tv user id (see test_access.py).
+GRANTED: dict[int, list[dict]] = {}
 
 
 # What each user's server token can see: section id -> top-level items (ratingKey, title).

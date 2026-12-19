@@ -1,8 +1,10 @@
 """Per-user content limits: each user only sees the titles the Plex server shares with them.
 
 At sign-in, the server's libraries are listed with the user's own access token for this server,
-so Plex applies every restriction itself (shared libraries, label filters, age ratings). What
-they can see is stored in `user_access` as grants:
+so Plex applies every restriction itself (shared libraries, label filters, age ratings). Titles
+given one by one with Plex's "Grant access" don't show up that way; they're read from plex.tv's
+list of the owner's shares (`granted_items`) and added. What they can see is stored in
+`user_access` as grants:
   all      everything (sign-in without server access allowed by REQUIRE_SERVER_ACCESS=false)
   section  a whole library, so titles added to it later are included
   show     one show (all its seasons and episodes, including future ones)
@@ -79,8 +81,8 @@ def _top_level_keys(plex: PlexClient, section_id: int, section_type: str) -> dic
     return out
 
 
-def compute_grants(conn: sqlite3.Connection, plex_as_user: PlexClient) -> tuple[list[tuple[str, int]], str]:
-    """Grants for the user whose server token `plex_as_user` carries, and a short summary."""
+def compute_grants(conn: sqlite3.Connection, plex_as_user: PlexClient) -> tuple[list[tuple[str, int]], list[str]]:
+    """Library grants for the user whose server token `plex_as_user` carries, and their names."""
     grants: list[tuple[str, int]] = []
     names: list[str] = []
     for sec in plex_as_user.sections():
@@ -101,13 +103,29 @@ def compute_grants(conn: sqlite3.Connection, plex_as_user: PlexClient) -> tuple[
             kind = "movie" if stype == "movie" else "show"
             grants += [(kind, k) for k in visible]
             names += sorted(visible.values(), key=str.casefold)
+    return grants, names
+
+
+def item_grants(items: list[dict]) -> tuple[list[tuple[str, int]], list[str]]:
+    """Grants for titles given one by one ("Grant access"). Whole shows and movies only: a single
+    season or episode is skipped (logged) rather than widened to its whole show."""
+    grants, names = [], []
+    for it in items:
+        if it["type"] in ("show", "movie"):
+            grants.append((it["type"], it["key"]))
+            names.append(it["title"])
+        else:
+            log.warning("granted %s %r (%s) isn't supported yet; not shown", it["type"], it["title"], it["key"])
+    return grants, sorted(names, key=str.casefold)
+
+
+def summarize(names: list[str]) -> str:
+    names = list(dict.fromkeys(names))  # drop duplicates, keep order
     if not names:
-        summary = "nothing"
-    elif len(names) <= 4:
-        summary = ", ".join(names)
-    else:
-        summary = ", ".join(names[:3]) + f" and {len(names) - 3} more"
-    return grants, summary
+        return "nothing"
+    if len(names) <= 4:
+        return ", ".join(names)
+    return ", ".join(names[:3]) + f" and {len(names) - 3} more"
 
 
 def store_grants(conn: sqlite3.Connection, plex_id: int, grants: list[tuple[str, int]], summary: str) -> None:
