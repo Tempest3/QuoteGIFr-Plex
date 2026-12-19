@@ -442,3 +442,68 @@ document.addEventListener("click", (e) => {
   const restore = () => window.scrollTo(0, Number(y));
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", restore) : restore();
 })();
+
+// ---- Plex sign-in --------------------------------------------------------------
+// The plex.tv PIN steps run here in the browser, so Plex sees the sign-in coming from where the
+// user is (its security alerts name that place), not from the QuoteGIFr server.
+const PLEX_TV = "https://plex.tv";
+const PIN_KEY = "qgf-plex-pin";
+const plexHeaders = (p) => ({
+  Accept: "application/json",
+  "X-Plex-Product": p.product, "X-Plex-Version": p.version, "X-Plex-Client-Identifier": p.client_id,
+  "X-Plex-Device": "QuoteGIFr", "X-Plex-Device-Name": p.device_name, "X-Plex-Platform": "Web",
+});
+
+async function plexLogin(box) {
+  const p = JSON.parse(box.dataset.plex);
+  const btn = $("button", box), err = $("#plex-login-error");
+  btn.disabled = true;
+  try {
+    const r = await fetch(`${PLEX_TV}/api/v2/pins?strong=true`, { method: "POST", headers: plexHeaders(p) });
+    if (!r.ok) throw new Error(`plex.tv answered ${r.status}`);
+    const pin = await r.json();
+    sessionStorage.setItem(PIN_KEY, JSON.stringify({ id: pin.id, code: pin.code, next: box.dataset.next || "/" }));
+    const q = new URLSearchParams({
+      clientID: p.client_id, code: pin.code, forwardUrl: p.forward,
+      "context[device][product]": p.product, "context[device][deviceName]": p.device_name,
+      "context[device][platform]": "Web",
+    });
+    location.href = "https://app.plex.tv/auth#?" + q.toString();
+  } catch (e) {
+    err.textContent = "Couldn't reach plex.tv. Please try again in a minute.";
+    err.hidden = false;
+    btn.disabled = false;
+  }
+}
+
+async function plexFinish(form) {
+  const p = JSON.parse(form.dataset.plex);
+  const saved = JSON.parse(sessionStorage.getItem(PIN_KEY) || "null");
+  sessionStorage.removeItem(PIN_KEY);
+  if (!saved) { location.replace("/login?error=incomplete"); return; }
+  try {
+    for (let i = 0; i < 10; i++) {  // Plex may send the browser back a moment before the PIN is claimed
+      const url = `${PLEX_TV}/api/v2/pins/${encodeURIComponent(saved.id)}?code=${encodeURIComponent(saved.code)}`;
+      const r = await fetch(url, { headers: plexHeaders(p) });
+      if (!r.ok) throw new Error(`plex.tv answered ${r.status}`);
+      const pin = await r.json();
+      if (pin.authToken) {
+        form.elements.token.value = pin.authToken;
+        form.elements.next.value = saved.next;
+        form.submit();
+        return;
+      }
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+    location.replace("/login?error=incomplete");
+  } catch (e) {
+    location.replace("/login?error=plex");
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const finish = $("#plex-finish");
+  if (finish) plexFinish(finish);
+  const box = $("#plex-login");
+  $('[data-action="plex-login"]', box || document)?.addEventListener("click", () => plexLogin(box));
+});

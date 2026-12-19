@@ -1,7 +1,9 @@
 """Plex sign-in, approval gate, admin page and per-user rate limits.
 
-Flow: /login -> POST /auth/start (create a plex.tv PIN) -> app.plex.tv -> /auth/callback
-(exchange the PIN for the user's token, check they can reach this server, record them).
+Flow (the plex.tv PIN steps run in the user's browser, so Plex sees the sign-in coming from
+where the user is, not from this server): /login creates a PIN on plex.tv and sends the
+browser to app.plex.tv -> back on /auth/callback the browser fetches the PIN's token and posts
+it to POST /auth/token -> this server checks who it is and what they may see, records them.
 Only the Plex user id is kept in the signed session cookie; user tokens are discarded.
 """
 
@@ -9,17 +11,18 @@ from __future__ import annotations
 
 import collections
 import logging
+import secrets
 import sqlite3
 import threading
 import time
 import uuid
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from . import access, catalog, indexer, publish
+from . import __version__, access, catalog, indexer, publish
 from .config import Settings
 from .deps import get_db, get_settings
 from .plex import PlexClient
@@ -171,49 +174,51 @@ def _templates(request: Request):
 
 # --- sign-in routes ----------------------------------------------------------------------
 
+def plex_client_info(conn: sqlite3.Connection, settings: Settings) -> dict:
+    """What the browser tells plex.tv about this app (shown in Plex's alerts and device list)."""
+    host = urlsplit(settings.public_url).hostname or "QuoteGIFr"
+    return {"client_id": client_id(conn), "product": "QuoteGIFr", "device_name": f"QuoteGIFr ({host})",
+            "version": __version__}
+
+
 @router.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, next: str | None = None, error: str | None = None,
-               settings: Settings = Depends(get_settings)):
+               conn: sqlite3.Connection = Depends(get_db), settings: Settings = Depends(get_settings)):
     if request.session.get("uid") and not error:
         return RedirectResponse(_safe_next(next), 303)
     configured = bool(settings.plex_url and settings.plex_token.get_secret_value())
+    request.session["login_nonce"] = secrets.token_urlsafe(16)
     return _templates(request).TemplateResponse(request, "login.html", {
         "next": _safe_next(next), "error": error, "configured": configured,
+        "plex": plex_client_info(conn, settings) | {"forward": settings.public_url.rstrip("/") + "/auth/callback"},
     })
 
 
-@router.post("/auth/start")
-def auth_start(request: Request, next: str = Form("/"), conn: sqlite3.Connection = Depends(get_db),
-               settings: Settings = Depends(get_settings)):
-    plextv: PlexTV = request.app.state.plextv_factory(client_id(conn))
-    try:
-        pin = plextv.create_pin()
-    except httpx.HTTPError as e:
-        log.warning("plex.tv PIN request failed: %s", e)
-        return RedirectResponse("/login?error=plex", 303)
-    request.session["pin"] = pin["id"]
-    request.session["next"] = _safe_next(next)
-    forward = settings.public_url.rstrip("/") + "/auth/callback"
-    return RedirectResponse(plextv.auth_url(pin["code"], forward), 303)
-
-
-@router.get("/auth/callback")
-def auth_callback(request: Request, conn: sqlite3.Connection = Depends(get_db),
-                  settings: Settings = Depends(get_settings)):
-    pin_id = request.session.pop("pin", None)
-    nxt = _safe_next(request.session.pop("next", None))
-    if not pin_id:
+@router.get("/auth/callback", response_class=HTMLResponse)
+def auth_callback_page(request: Request, conn: sqlite3.Connection = Depends(get_db),
+                       settings: Settings = Depends(get_settings)):
+    """Where app.plex.tv sends the browser back to; its script finishes the sign-in."""
+    nonce = request.session.get("login_nonce")
+    if not nonce:
         return RedirectResponse("/login", 303)
+    return _templates(request).TemplateResponse(request, "auth_finish.html", {
+        "nonce": nonce, "plex": plex_client_info(conn, settings),
+    })
+
+
+@router.post("/auth/token")
+def auth_token(request: Request, token: str = Form(""), nonce: str = Form(""), next: str = Form("/"),
+               conn: sqlite3.Connection = Depends(get_db), settings: Settings = Depends(get_settings)):
+    """The browser hands over the Plex token it got from plex.tv for this sign-in."""
+    expected = request.session.pop("login_nonce", None)
+    if not expected or not secrets.compare_digest(nonce, expected):
+        return RedirectResponse("/login?error=incomplete", 303)  # not from our own sign-in page
+    nxt = _safe_next(next)
+    token = token.strip()
+    if not token or len(token) > 200:
+        return RedirectResponse("/login?error=incomplete", 303)
     plextv: PlexTV = request.app.state.plextv_factory(client_id(conn))
     try:
-        token = None
-        for _ in range(5):  # Plex may redirect a moment before the PIN is marked claimed
-            token = plextv.check_pin(pin_id)
-            if token:
-                break
-            time.sleep(1)
-        if not token:
-            return RedirectResponse("/login?error=incomplete", 303)
         account = plextv.user(token)
         server: ServerInfo = request.app.state.server_info
         is_owner = account["id"] == server.owner_id()
@@ -232,6 +237,11 @@ def auth_callback(request: Request, conn: sqlite3.Connection = Depends(get_db),
                 return RedirectResponse("/login?error=noaccess", 303)
             else:
                 grants = ([("all", 0)], "everything (REQUIRE_SERVER_ACCESS is off)")
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code in (401, 403):  # not a valid Plex token (expired, or made up)
+            return RedirectResponse("/login?error=incomplete", 303)
+        log.warning("plex.tv sign-in failed: %s", e)
+        return RedirectResponse("/login?error=plex", 303)
     except httpx.HTTPError as e:
         log.warning("plex.tv sign-in failed: %s", e)
         return RedirectResponse("/login?error=plex", 303)

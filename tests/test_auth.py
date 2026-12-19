@@ -1,3 +1,4 @@
+import re
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -82,11 +83,15 @@ def app(tmp_path):
 
 
 def sign_in(client, token, nxt="/"):
-    FakePlexTV.next_token = token
-    r = client.post("/auth/start", data={"next": nxt}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("https://app.plex.tv/auth#?code=abcd")
-    assert "forwardUrl=http://testserver/auth/callback" in r.headers["location"]
-    return client.get("/auth/callback", follow_redirects=False)
+    """What the browser does: sign-in page, plex.tv (in the browser), back to /auth/callback, post the token."""
+    page = client.get("/login?next=" + nxt, follow_redirects=False)
+    if page.status_code == 303:  # already signed in: start over, as the "sign in again" path does
+        client.cookies.clear()
+        page = client.get("/login?next=" + nxt)
+    assert 'data-action="plex-login"' in page.text
+    finish = client.get("/auth/callback")
+    nonce = re.search(r'name="nonce" value="([^"]+)"', finish.text).group(1)
+    return client.post("/auth/token", data={"token": token, "nonce": nonce, "next": nxt}, follow_redirects=False)
 
 
 def test_anonymous_is_sent_to_login(app):
@@ -184,3 +189,34 @@ def test_logout_and_session_removal(app):
         assert friend.get("/", follow_redirects=False).headers["location"].startswith("/login")
         owner.post("/logout")
         assert owner.get("/", follow_redirects=False).headers["location"].startswith("/login")
+
+
+def test_browser_sign_in_page_and_token_checks(app):
+    with TestClient(app) as c:
+        page = c.get("/login?next=/x").text
+        assert '&#34;device_name&#34;: &#34;QuoteGIFr (testserver)&#34;' in page or "QuoteGIFr (testserver)" in page
+        assert "http://testserver/auth/callback" in page and "/auth/start" not in page
+        # the token must come with the one-time value from this browser's own sign-in page
+        r = c.post("/auth/token", data={"token": "tok-owner", "nonce": "forged", "next": "/"}, follow_redirects=False)
+        assert r.headers["location"] == "/login?error=incomplete"
+        # ...and that value works once only
+        c.get("/login")
+        nonce = re.search(r'name="nonce" value="([^"]+)"', c.get("/auth/callback").text).group(1)
+        assert c.post("/auth/token", data={"token": "tok-owner", "nonce": nonce}, follow_redirects=False).headers["location"] == "/"
+        c.post("/logout")
+        r = c.post("/auth/token", data={"token": "tok-owner", "nonce": nonce}, follow_redirects=False)
+        assert r.headers["location"] == "/login?error=incomplete"
+        # without a sign-in in progress, the callback page sends people back to /login
+        assert c.get("/auth/callback", follow_redirects=False).headers["location"] == "/login"
+
+
+def test_rejected_token_is_an_incomplete_sign_in(app):
+    import httpx
+
+    class Rejecting(FakePlexTV):
+        def user(self, token):
+            raise httpx.HTTPStatusError("401", request=httpx.Request("GET", "https://plex.tv/api/v2/user"),
+                                        response=httpx.Response(401))
+    app.state.plextv_factory = Rejecting
+    with TestClient(app) as c:
+        assert sign_in(c, "tok-friend").headers["location"] == "/login?error=incomplete"

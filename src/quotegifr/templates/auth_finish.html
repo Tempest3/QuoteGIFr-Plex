@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Signing in · QuoteGIFr{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Signing in…</h1>
+  <form id="plex-finish" method="post" action="/auth/token" data-plex="{{ plex | tojson | forceescape }}">
+    <input type="hidden" name="nonce" value="{{ nonce }}">
+    <input type="hidden" name="token" value="">
+    <input type="hidden" name="next" value="/">
+  </form>
+  <p class="notice" id="plex-finish-error" hidden></p>
+  <noscript><p class="notice">Signing in needs JavaScript.</p></noscript>
+</section>
+{% endblock %}

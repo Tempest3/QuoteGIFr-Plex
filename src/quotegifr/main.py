@@ -128,7 +128,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.render_queue = jobs.RenderQueue(settings)
         plextv_http = httpx.Client(base_url=PLEX_TV, timeout=15)
         if not hasattr(app.state, "plextv_factory"):  # tests inject a fake
-            app.state.plextv_factory = lambda cid: PlexTV(cid, http=plextv_http)
+            device = f"QuoteGIFr ({urlsplit(settings.public_url).hostname or 'server'})"
+            app.state.plextv_factory = lambda cid: PlexTV(cid, http=plextv_http, device_name=device)
         if not hasattr(app.state, "plex_as_user"):  # a Plex server client using a user's own token
             app.state.plex_as_user = lambda token: PlexClient(settings.plex_url, token, 30)
         if not hasattr(app.state, "server_info"):

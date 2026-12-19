@@ -14,11 +14,13 @@
     <p class="notice">Please sign in again, so QuoteGIFr can check which titles this Plex server shares with you.</p>
   {% endif %}
   {% if configured %}
-    <form method="post" action="/auth/start">
-      <input type="hidden" name="next" value="{{ next }}">
-      <button type="submit" class="plex">Sign in with Plex</button>
-    </form>
-    <p class="hint">You'll be sent to plex.tv to sign in. QuoteGIFr never sees your password and doesn't keep your Plex token.</p>
+    <div id="plex-login" data-plex="{{ plex | tojson | forceescape }}" data-next="{{ next }}">
+      <button type="button" class="plex" data-action="plex-login">Sign in with Plex</button>
+      <p class="notice" id="plex-login-error" hidden></p>
+    </div>
+    <noscript><p class="notice">Signing in needs JavaScript.</p></noscript>
+    <p class="hint">You'll be sent to plex.tv to sign in. QuoteGIFr never sees your password and doesn't keep your Plex token.
+      Plex lists it as “{{ plex.device_name }}” among your account's devices.</p>
   {% else %}
     <p class="notice">Sign-in isn't available: this server has no PLEX_URL / PLEX_TOKEN configured.</p>
   {% endif %}
