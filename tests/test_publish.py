@@ -229,7 +229,7 @@ def test_hits_are_counted_per_day_and_skip_the_creators_own_page(tmp_path):
         assert hits() == 3
     app2, _ = _app(tmp_path, dev_auth_bypass=True)
     with TestClient(app2) as client:
-        assert '<td title="last viewed ' in client.get("/admin").text and ">3</td>" in client.get("/admin").text
+        assert '<td data-label="Views" title="last viewed ' in client.get("/admin").text and ">3</td>" in client.get("/admin").text
     row = c.execute("SELECT * FROM render_hits").fetchall()
     assert [(r["render_id"], r["hits"]) for r in row] == [(rid, 3)] and len(row[0]["day"]) == 10
     assert c.execute("SELECT last_hit_at FROM renders WHERE id = ?", (rid,)).fetchone()[0]
@@ -266,10 +266,22 @@ def test_admin_tables_sort_by_clicked_column(tmp_path):
         assert order(page) == [a, b] and "most first" in page
         assert order(client.get("/admin?csort=size&cdir=asc").text) == [a, b]
         assert order(client.get("/admin?csort=size&cdir=desc").text) == [b, a]
-        # users: default pending first; by name A-Z puts amy before zed
-        assert client.get("/admin").text.index("amy") < client.get("/admin").text.index("zed")
+        # pending users are in Requests (Approve / Deny), above the Users table, not in it
+        page = client.get("/admin").text
+        req = page[page.index('id="requests"'):page.index('id="users"')]
+        assert "amy" in req and 'value="approve"' in req and 'value="deny"' in req and "zed" not in req
+        assert "amy" not in page[page.index('class="users people cards"'):page.index('id="clips"')]
+        with c:
+            c.execute("INSERT INTO users (plex_id, username, status) VALUES (9, 'bob', 'denied')")
         page = client.get("/admin?usort=user&udir=desc").text
-        assert page.index(">zed") < page.index(">amy") and "Z–A" in page
+        assert page.index(">zed") < page.index(">bob") and "Z–A" in page
+        # one "⋯" menu per row; Remove asks first; denied users can be approved again
+        table = page[page.index('class="users people cards"'):page.index('id="clips"')]
+        assert table.count('<details class="menu">') == 2 and "confirm('Remove zed?" in table
+        assert 'value="approve">Approve again' in table and 'value="make_admin"' in table
+        # phone "Sort by" dropdown: each column both ways, the current one selected
+        assert re.search(r'<option value="[^"]*usort=user&amp;udir=desc" selected>User, Z–A</option>', page)
+        assert re.search(r'<option value="[^"]*usort=login&amp;udir=asc">Last sign-in, oldest first</option>', page)
         # anything unknown falls back to the defaults (the SQL only ever uses the fixed column list)
         page = client.get("/admin?csort=r.id;DROP%20TABLE%20renders&cdir=sideways").text
         assert order(page) == [b, a]

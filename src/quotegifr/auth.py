@@ -298,7 +298,7 @@ A_Z, NEWEST = ("A–Z", "Z–A"), ("oldest first", "newest first")
 USER_COLUMNS = {
     "user": ("User", "u.username COLLATE NOCASE {d}", "asc", A_Z),
     "status": ("Status", "CASE u.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END {d}", "asc",
-               ("pending first", "denied first")),
+               ("approved first", "denied first")),
     "access": ("Can see", "CASE WHEN u.is_admin THEN '' ELSE COALESCE(u.access_summary, '~') END COLLATE NOCASE {d}",
                "asc", A_Z),
     "clips": ("Clips", "renders {d}", "desc", ("fewest first", "most first")),
@@ -336,6 +336,17 @@ def _sort_headers(columns: dict, current: tuple[str, str], prefix: str, other: d
     return out
 
 
+def _sort_options(columns: dict, current: tuple[str, str], prefix: str, other: dict[str, str]) -> list[dict]:
+    """Every column in both directions, for the "Sort by" dropdown shown on phones."""
+    out = []
+    for key, (label, _sql, default, hints) in columns.items():
+        for direction in (default, "desc" if default == "asc" else "asc"):
+            params = dict(other) | {f"{prefix}sort": key, f"{prefix}dir": direction}
+            out.append({"label": f"{label}, {hints[direction == 'desc']}", "selected": (key, direction) == current,
+                        "href": "/admin?" + "&".join(f"{k}={v}" for k, v in params.items())})
+    return out
+
+
 @router.get("/admin", response_class=HTMLResponse)
 def admin_page(request: Request, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db),
                usort: str | None = None, udir: str | None = None, csort: str | None = None, cdir: str | None = None):
@@ -365,6 +376,8 @@ def admin_page(request: Request, admin: dict = Depends(require_admin), conn: sql
         "owner_id": _owner_id_or_none(request), "clip_total": clip_total, "clips_shown": CLIPS_SHOWN,
         "user_headers": _sort_headers(USER_COLUMNS, us, "u", {"csort": cs[0], "cdir": cs[1]}),
         "clip_headers": _sort_headers(CLIP_COLUMNS, cs, "c", {"usort": us[0], "udir": us[1]}),
+        "user_sort_options": _sort_options(USER_COLUMNS, us, "u", {"csort": cs[0], "cdir": cs[1]}),
+        "clip_sort_options": _sort_options(CLIP_COLUMNS, cs, "c", {"usort": us[0], "udir": us[1]}),
         "back": f"/admin?usort={us[0]}&udir={us[1]}&csort={cs[0]}&cdir={cs[1]}",
     })
 

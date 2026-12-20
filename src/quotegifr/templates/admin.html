@@ -8,35 +8,74 @@
   {%- endfor -%}
 {%- endmacro %}
 {% block content %}
+{% macro can_see(u) -%}
+  {%- if u.is_admin or u.plex_id == owner_id %}<span class="muted">everything (admin)</span>
+  {%- elif u.access_summary %}{{ u.access_summary }}<br><span class="muted small">as of {{ u.access_checked_at }} UTC</span>
+  {%- else %}<span class="muted">not checked yet (at their next sign-in)</span>{% endif %}
+{%- endmacro %}
+{% set pending = users | selectattr("status", "equalto", "pending") | list %}
+{% set people = users | rejectattr("status", "equalto", "pending") | list %}
+
+{% if pending %}
+<h1 id="requests">Requests <span class="count">{{ pending | length }}</span></h1>
+<ul class="requests">
+  {% for u in pending %}
+  <li class="request">
+    <div class="who">
+      {% if u.thumb %}<img class="avatar" src="{{ u.thumb }}" alt="" referrerpolicy="no-referrer">{% endif %}
+      <strong>{{ u.username }}</strong>
+      <span class="muted small">signed in {{ u.last_login_at or "—" }} UTC</span>
+    </div>
+    <div class="sees"><span class="muted small">Can see:</span> {{ can_see(u) }}</div>
+    <form method="post" action="/admin/users/{{ u.plex_id }}" data-keep-scroll class="decide">
+      <input type="hidden" name="back" value="{{ back }}">
+      <button name="action" value="approve">Approve</button>
+      <button name="action" value="deny" class="secondary">Deny</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+
 <h1 id="users">Users</h1>
-<table class="users">
-  <thead><tr>{{ sort_headers(user_headers) }}<th></th></tr></thead>
+<label class="sort-select">Sort by
+  <select data-role="sort-select" aria-label="Sort users by">
+    {% for o in user_sort_options %}
+      <option value="{{ o.href }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>
+    {% endfor %}
+  </select>
+</label>
+<table class="users people cards">
+  <thead><tr>{{ sort_headers(user_headers) }}<th><span class="visually-hidden">Actions</span></th></tr></thead>
   <tbody>
-  {% for u in users %}
+  {% for u in people %}
     {% set locked = u.plex_id == me.plex_id or u.plex_id == owner_id %}
     <tr class="status-{{ u.status }}">
-      <td>{% if u.thumb %}<img class="avatar" src="{{ u.thumb }}" alt="" referrerpolicy="no-referrer">{% endif %}{{ u.username }}{% if u.is_admin %} <span class="badge">admin</span>{% endif %}</td>
-      <td>{{ u.status }}</td>
-      <td>{% if u.is_admin or u.plex_id == owner_id %}<span class="muted">everything (admin)</span>
-          {%- elif u.access_summary %}{{ u.access_summary }}<br><span class="muted small">as of {{ u.access_checked_at }} UTC</span>
-          {%- else %}<span class="muted">not checked yet (at their next sign-in)</span>{% endif %}</td>
-      <td>{{ u.renders }}</td>
-      <td>{{ u.last_login_at or "—" }}</td>
-      <td class="actions">
+      <td class="name">{% if u.thumb %}<img class="avatar" src="{{ u.thumb }}" alt="" referrerpolicy="no-referrer">{% endif %}{{ u.username }}{% if u.is_admin %} <span class="badge">admin</span>{% endif %}</td>
+      <td data-label="Status">{{ u.status }}</td>
+      <td data-label="Can see">{{ can_see(u) }}</td>
+      <td data-label="Clips">{{ u.renders }}</td>
+      <td data-label="Last sign-in">{{ u.last_login_at or "—" }}</td>
+      <td class="row-menu">
         {% if not locked %}
-        <form method="post" action="/admin/users/{{ u.plex_id }}" data-keep-scroll>
-          <input type="hidden" name="back" value="{{ back }}">
-          {% if u.status != "approved" %}<button name="action" value="approve">Approve</button>{% endif %}
-          {% if u.status != "denied" %}<button name="action" value="deny" class="secondary">Deny</button>{% endif %}
-          {% if u.status == "approved" and not u.is_admin %}<button name="action" value="make_admin" class="secondary">Make admin</button>{% endif %}
-          {% if u.is_admin %}<button name="action" value="drop_admin" class="secondary">Remove admin</button>{% endif %}
-          <button name="action" value="remove" class="link" title="Forget this user; they can request access again">Remove</button>
-        </form>
-        {% else %}<span class="muted">{{ "you" if u.plex_id == me.plex_id else "owner" }}</span>{% endif %}
+        <details class="menu">
+          <summary aria-label="Actions for {{ u.username }}" title="Actions">⋯</summary>
+          <form method="post" action="/admin/users/{{ u.plex_id }}" data-keep-scroll>
+            <input type="hidden" name="back" value="{{ back }}">
+            {% if u.status == "approved" and not u.is_admin %}<button name="action" value="make_admin">Make admin</button>{% endif %}
+            {% if u.is_admin %}<button name="action" value="drop_admin">Remove admin</button>{% endif %}
+            {% if u.status == "denied" %}<button name="action" value="approve">Approve again</button>{% endif %}
+            {% if u.status != "denied" %}<button name="action" value="deny">Deny access</button>{% endif %}
+            <hr>
+            <button name="action" value="remove" class="danger"
+                    onclick="return confirm('Remove {{ u.username }}? They can request access again.')">Remove…</button>
+          </form>
+        </details>
+        {% else %}<span class="muted small">{{ "you" if u.plex_id == me.plex_id else "owner" }}</span>{% endif %}
       </td>
     </tr>
   {% else %}
-    <tr><td colspan="6" class="muted">Nobody has signed in yet.</td></tr>
+    <tr><td colspan="6" class="muted">{{ "Nobody approved yet." if pending else "Nobody has signed in yet." }}</td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -48,18 +87,25 @@
   {% else %}R2 publishing is off (set the R2_* variables); clips are served from this server's cache.{% endif %}
   {% if clip_total > clips_shown %}Showing the first {{ clips_shown }} of {{ clip_total }} in this order.{% endif %}
 </p>
-<table class="users clips">
+<label class="sort-select">Sort by
+  <select data-role="sort-select" aria-label="Sort clips by">
+    {% for o in clip_sort_options %}
+      <option value="{{ o.href }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>
+    {% endfor %}
+  </select>
+</label>
+<table class="users clips cards">
   <thead><tr>{{ sort_headers(clip_headers) }}<th></th></tr></thead>
   <tbody>
   {% for c in clips %}
     <tr>
-      <td><a href="/r/{{ c.id }}">{{ c.label }}</a> <span class="muted">{{ c.fmt }}</span></td>
-      <td>{{ c.username or "—" }}</td>
-      <td class="nowrap">{{ "%.1f MB" | format(c.bytes / 1e6) if c.bytes else "—" }}</td>
-      <td{% if c.last_hit_at %} title="last viewed {{ c.last_hit_at }} UTC"{% endif %}>{{ c.hit_count }}</td>
-      <td>{% if c.published_url %}R2{% elif c.r2_evicted_at %}<span class="muted" title="Taken off R2 on {{ c.r2_evicted_at }} to make room; it is made again when someone opens it">off R2</span>{% elif c.status != "done" %}{{ c.status }}{% else %}<span title="{{ c.publish_error or '' }}">local{% if c.publish_error %} ⚠{% endif %}</span>{% endif %}</td>
-      <td>{{ c.created_at }}</td>
-      <td class="actions"><form method="post" action="/admin/clips/{{ c.id }}/delete" data-keep-scroll onsubmit="return confirm('Delete this clip everywhere? Its links will stop working.')"><input type="hidden" name="back" value="{{ back }}"><button class="link">Delete</button></form></td>
+      <td class="name"><a href="/r/{{ c.id }}">{{ c.label }}</a> <span class="muted">{{ c.fmt }}</span></td>
+      <td data-label="By">{{ c.username or "—" }}</td>
+      <td data-label="Size" class="nowrap">{{ "%.1f MB" | format(c.bytes / 1e6) if c.bytes else "—" }}</td>
+      <td data-label="Views"{% if c.last_hit_at %} title="last viewed {{ c.last_hit_at }} UTC"{% endif %}>{{ c.hit_count }}</td>
+      <td data-label="Where">{% if c.published_url %}R2{% elif c.r2_evicted_at %}<span class="muted" title="Taken off R2 on {{ c.r2_evicted_at }} to make room; it is made again when someone opens it">off R2</span>{% elif c.status != "done" %}{{ c.status }}{% else %}<span title="{{ c.publish_error or '' }}">local{% if c.publish_error %} ⚠{% endif %}</span>{% endif %}</td>
+      <td data-label="Made">{{ c.created_at }}</td>
+      <td class="row-menu"><form method="post" action="/admin/clips/{{ c.id }}/delete" data-keep-scroll onsubmit="return confirm('Delete this clip everywhere? Its links will stop working.')"><input type="hidden" name="back" value="{{ back }}"><button class="link">Delete</button></form></td>
     </tr>
   {% else %}
     <tr><td colspan="7" class="muted">No clips yet.</td></tr>

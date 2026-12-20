@@ -435,6 +435,25 @@ document.addEventListener("click", (e) => {
   const a = e.target.closest("a[data-keep-scroll]");
   if (a) sessionStorage.setItem("qgf:keepScroll", String(window.scrollY));
 });
+// Admin "⋯" menus: only one open at a time; a click elsewhere or Escape closes them.
+document.addEventListener("click", (e) => {
+  for (const d of document.querySelectorAll("details.menu[open]")) {
+    if (!d.contains(e.target)) d.open = false;
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  for (const d of document.querySelectorAll("details.menu[open]")) {
+    d.open = false;
+    d.querySelector("summary").focus();
+  }
+});
+// Admin "Sort by" dropdown (phones): same as clicking a column header, without jumping the view.
+document.addEventListener("change", (e) => {
+  if (!e.target.matches('select[data-role="sort-select"]')) return;
+  sessionStorage.setItem("qgf:keepScroll", String(window.scrollY));
+  location.href = e.target.value;
+});
 document.addEventListener("submit", (e) => {
   if (!e.defaultPrevented && e.target.matches("form[data-keep-scroll]")) {
     sessionStorage.setItem("qgf:keepScroll", String(window.scrollY));

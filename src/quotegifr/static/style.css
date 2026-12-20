@@ -139,18 +139,60 @@ button.plex { background: #e5a00d; font-size: 1.05rem; padding: .7rem 1.4rem; }
 table.users { width: 100%; border-collapse: collapse; }
 .users th, .users td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid #23272f; vertical-align: middle; }
 .users th { color: var(--muted); font-weight: 500; font-size: .85rem; }
-/* Table cells stay table cells (the generic .actions flex layout would pull them out of the row). */
-.users td.actions { display: table-cell; }
-.users .actions form { display: flex; gap: .4rem; flex-wrap: wrap; margin: 0; }
 .users th a { color: inherit; text-decoration: none; display: block; }
 .users th a:hover { color: var(--fg); }
 .users th.sorted { background: var(--accent); color: #111; }
 .users th.sorted a:hover { color: #111; }
 .sort-arrow { font-size: .75em; }
 .users td.nowrap { white-space: nowrap; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Requests waiting for a decision: one card each, Approve / Deny. */
+.count { background: var(--accent); color: #111; border-radius: 999px; padding: 0 .55rem; font-size: .9rem; vertical-align: middle; }
+.requests { list-style: none; padding: 0; margin: 0 0 2rem; display: grid; gap: .75rem; }
+.request { background: #2a2414; border: 1px solid #4a3c17; border-radius: 8px; padding: .8rem 1rem;
+  display: grid; grid-template-columns: 1fr auto; grid-template-areas: "who decide" "sees decide"; gap: .25rem 1rem; align-items: center; }
+.request .who { grid-area: who; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.request .who .avatar { margin: 0; }
+.request .sees { grid-area: sees; }
+.request .decide { grid-area: decide; display: flex; gap: .5rem; margin: 0; }
+
+/* One "⋯" menu per user row instead of a cluster of buttons. */
+.users td.row-menu { width: 1%; text-align: right; white-space: nowrap; }
+.users td.row-menu > form { margin: 0; }
+.menu { position: relative; display: inline-block; }
+.menu summary { list-style: none; cursor: pointer; padding: .15rem .6rem; border-radius: 6px; color: var(--muted);
+  font-size: 1.2rem; line-height: 1.2; border: 1px solid transparent; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu summary:hover, .menu[open] summary { color: var(--fg); border-color: #333944; background: var(--card); }
+.menu form { position: absolute; right: 0; top: calc(100% + .25rem); z-index: 10; min-width: 11rem; margin: 0;
+  background: var(--card); border: 1px solid #333944; border-radius: 8px; padding: .3rem; box-shadow: 0 6px 20px #0008;
+  display: flex; flex-direction: column; }
+.menu form button { background: none; color: var(--fg); font-weight: 400; text-align: left; padding: .45rem .7rem; border-radius: 5px; }
+.menu form button:hover, .menu form button:focus-visible { background: #23272f; }
+.menu form button.danger { color: #ff7b72; }
+.menu form hr { border: 0; border-top: 1px solid #333944; margin: .3rem 0; }
+.sort-select { display: none; }
+
+/* Phones: each user and clip becomes a card; sorting moves to a dropdown. */
+@media (max-width: 640px) {
+  .request { grid-template-columns: 1fr; grid-template-areas: "who" "sees" "decide"; }
+  .request .decide button { flex: 1; }
+  .sort-select { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .9rem; margin: 0 0 .75rem; }
+  .sort-select select { flex: 1; }
+  table.cards, .cards tbody { display: block; }
+  .cards thead { display: none; }
+  .cards tr { display: grid; grid-template-columns: 1fr auto; gap: .15rem .75rem; padding: .7rem .2rem;
+    border-bottom: 1px solid #23272f; }
+  .cards td { display: block; border: 0; padding: 0; }
+  .cards td.name { grid-column: 1; grid-row: 1; font-weight: 600; }
+  .cards td.row-menu { grid-column: 2; grid-row: 1; width: auto; }
+  .cards td[data-label] { grid-column: 1 / -1; font-size: .9rem; }
+  .cards td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+  .people tr.status-denied td { opacity: .6; }
+}
 .users .small { font-size: .8rem; }
 .sort-hint { font-size: .75em; font-weight: 400; opacity: .8; white-space: nowrap; }
-.users .actions button { padding: .3rem .7rem; font-size: .85rem; }
 .users tr.status-pending td { background: #2a2414; }
 .users tr.status-denied td { opacity: .6; }
 .avatar { width: 24px; height: 24px; border-radius: 50%; vertical-align: middle; margin-right: .5rem; }
