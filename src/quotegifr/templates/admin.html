@@ -18,7 +18,7 @@
       <td>{% if u.thumb %}<img class="avatar" src="{{ u.thumb }}" alt="" referrerpolicy="no-referrer">{% endif %}{{ u.username }}{% if u.is_admin %} <span class="badge">admin</span>{% endif %}</td>
       <td>{{ u.status }}</td>
       <td>{% if u.is_admin or u.plex_id == owner_id %}<span class="muted">everything (admin)</span>
-          {%- elif u.access_summary %}<span title="what this Plex server shares with them, as of {{ u.access_checked_at }} UTC">{{ u.access_summary }}</span>
+          {%- elif u.access_summary %}{{ u.access_summary }}<br><span class="muted small">as of {{ u.access_checked_at }} UTC</span>
           {%- else %}<span class="muted">not checked yet (at their next sign-in)</span>{% endif %}</td>
       <td>{{ u.renders }}</td>
       <td>{{ u.last_login_at or "—" }}</td>

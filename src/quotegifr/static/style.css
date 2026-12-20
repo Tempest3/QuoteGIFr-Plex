@@ -148,6 +148,7 @@ table.users { width: 100%; border-collapse: collapse; }
 .users th.sorted a:hover { color: #111; }
 .sort-arrow { font-size: .75em; }
 .users td.nowrap { white-space: nowrap; }
+.users .small { font-size: .8rem; }
 .sort-hint { font-size: .75em; font-weight: 400; opacity: .8; white-space: nowrap; }
 .users .actions button { padding: .3rem .7rem; font-size: .85rem; }
 .users tr.status-pending td { background: #2a2414; }
@@ -161,6 +162,7 @@ table.users { width: 100%; border-collapse: collapse; }
 .tabs { display: flex; gap: .25rem; }
 .tabs a { padding: .4rem .9rem; border-radius: 6px; color: var(--muted); text-decoration: none; }
 .tabs a[aria-current] { background: #23272f; color: var(--fg); }
+.tabs .tab-only { padding: .4rem .9rem; color: var(--fg); font-weight: 600; }
 .grid-filter { flex: 1; min-width: 12rem; max-width: 22rem; }
 .grid { list-style: none; padding: 0; margin: 0; display: grid; gap: 1.1rem .9rem; }
 .grid.posters { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }

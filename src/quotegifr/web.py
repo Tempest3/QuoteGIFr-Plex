@@ -64,7 +64,7 @@ def search_page(
     season: str | None = None,
     episode: str | None = None,
     page: int = Query(1, ge=1, le=100),
-    tab: str = Query("movies", pattern="^(movies|shows)$"),
+    tab: str | None = Query(None, pattern="^(movies|shows)$"),
     full: bool = False,
     conn: sqlite3.Connection = Depends(get_db),
     user: dict = Depends(require_user),
@@ -87,10 +87,14 @@ def search_page(
     if q and not broad:
         hits = index.search(conn, q, limit=PAGE + 1, offset=(page - 1) * PAGE, access=acc, **scope.search_kwargs())
     more = len(hits) > PAGE
+    # Only offer Movies / TV shows if this user has something there; open on one they do have.
+    tabs = catalog.browse_tabs(conn, acc)
+    if tab not in tabs:
+        tab = tabs[0] if tabs else None
     browse = None if q else _browse(conn, scope, tab, full, acc)
     return _templates(request).TemplateResponse(request, "search.html", {
         "q": q, "scope": scope, "scope_info": scope_info, "hits": hits[:PAGE], "page": page, "more": more,
-        "broad": broad, "browse": browse, "tab": tab,
+        "broad": broad, "browse": browse, "tab": tab, "tabs": tabs,
     })
 
 
@@ -98,7 +102,7 @@ TRANSCRIPT_LINES = 400
 PREVIEW_TIMEOUT_S = 45  # 320px previews normally take ~1 s; anything near this means a bad file
 
 
-def _browse(conn: sqlite3.Connection, scope: catalog.Scope, tab: str, full: bool,
+def _browse(conn: sqlite3.Connection, scope: catalog.Scope, tab: str | None, full: bool,
             acc: access.Access = access.EVERYTHING) -> dict:
     """What to show under the search box when nothing has been searched yet."""
     if scope.media_key:
@@ -113,7 +117,9 @@ def _browse(conn: sqlite3.Connection, scope: catalog.Scope, tab: str, full: bool
         return {"kind": "seasons", "entries": catalog.season_grid(conn, scope.show), "show": scope.show}
     if tab == "shows":
         return {"kind": "shows", "entries": catalog.shows_grid(conn, acc)}
-    return {"kind": "movies", "entries": catalog.movies_grid(conn, acc)}
+    if tab == "movies":
+        return {"kind": "movies", "entries": catalog.movies_grid(conn, acc)}
+    return {"kind": "none"}
 
 
 ART_SIZES = {"poster": (200, 300), "still": (400, 225)}

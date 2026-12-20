@@ -170,7 +170,44 @@ def test_grant_access_titles_are_added(app):
             sign_in(owner, "tok-owner")
             admin = owner.get("/admin").text
             assert "Secret Movie, Teen Wolf" in admin and "Robot Movie" in admin
+            assert admin.count(" UTC</span>") >= 2 and "as of 20" in admin  # check time shown, no hover needed
             assert sorted(tuple(r) for r in conn.execute(
                 "SELECT kind, key FROM user_access WHERE plex_id = ?", (GRANTEE,))) == [("movie", 2), ("show", 100)]
     finally:
         test_auth.GRANTED.clear()
+
+
+def test_migration_008_rechecks_users_stored_as_seeing_nothing(tmp_path):
+    from quotegifr import db
+    conn = db.connect(tmp_path / "q.db")
+    db.migrate(conn)
+    conn.execute("PRAGMA user_version = 7")  # as a database from before 008
+    with conn:
+        conn.execute("INSERT INTO users (plex_id, username, status, access_checked_at, access_summary)"
+                     " VALUES (1, 'grantee', 'approved', CURRENT_TIMESTAMP, 'nothing'),"
+                     " (2, 'friend', 'approved', CURRENT_TIMESTAMP, 'Movies, TV Shows')")
+    db.migrate(conn)
+    rows = dict(conn.execute("SELECT username, access_checked_at IS NULL FROM users").fetchall())
+    assert rows == {"grantee": 1, "friend": 0}
+
+
+def test_browse_tabs_only_offer_what_the_user_has(app, monkeypatch):
+    import test_auth
+    test_auth.ACCOUNTS["tok-nobody"] = (77, "nobody")
+    orig = test_auth.FakePlexTV.server_token
+    monkeypatch.setattr(test_auth.FakePlexTV, "server_token",
+                        lambda self, t, m: "srv-nobody" if t == "tok-nobody" else orig(self, t, m))
+    with TestClient(app) as owner, TestClient(app) as friend, TestClient(app) as nobody:
+        sign_in(owner, "tok-owner")
+        sign_in(friend, "tok-friend")   # Teen Wolf only
+        sign_in(nobody, "tok-nobody")   # shared nothing
+        _approve(app, FRIEND, 77)
+        page = owner.get("/").text
+        assert 'href="/?tab=movies"' in page and 'href="/?tab=shows"' in page
+        for url in ("/", "/?tab=movies"):  # no Movies: opens on TV shows, which is a heading, not a button
+            page = friend.get(url).text
+            assert '<span class="tab-only">TV shows</span>' in page and "Teen Wolf" in page
+            assert "tab=movies" not in page and "tab=shows" not in page and ">Movies<" not in page
+        page = nobody.get("/").text
+        assert "tab=" not in page and "tab-only" not in page and "shared with you yet" in page
+        assert "everywhere in title" not in nobody.get("/?q=wolfsbane").text  # search works, finds nothing

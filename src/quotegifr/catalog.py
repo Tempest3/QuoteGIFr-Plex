@@ -116,6 +116,13 @@ _SORT = """lower(CASE WHEN {c} LIKE 'The %' THEN substr({c}, 5)
                       WHEN {c} LIKE 'A %' THEN substr({c}, 3) ELSE {c} END)"""
 
 
+def browse_tabs(conn: sqlite3.Connection, access: Access = EVERYTHING) -> list[str]:
+    """The browse tabs worth offering: "movies" and/or "shows", only if there's something in them."""
+    ok, a = access.clause()
+    return [tab for tab, kind in (("movies", "movie"), ("shows", "episode"))
+            if conn.execute(f"SELECT EXISTS (SELECT 1 FROM media m WHERE kind = ? AND {ok})", (kind, *a)).fetchone()[0]]
+
+
 def movies_grid(conn: sqlite3.Connection, access: Access = EVERYTHING) -> list[dict]:
     ok, a = access.clause()
     rows = conn.execute(

@@ -4,8 +4,15 @@
 {% if b.kind in ("movies", "shows") %}
   <div class="browse-bar">
     <nav class="tabs">
-      <a href="/?tab=movies" data-keep-scroll {% if b.kind == "movies" %}aria-current="page"{% endif %}>Movies</a>
-      <a href="/?tab=shows" data-keep-scroll {% if b.kind == "shows" %}aria-current="page"{% endif %}>TV shows</a>
+      {#- Only the kinds this user has; a single one is a heading, not a button. #}
+      {%- for t in tabs %}
+        {%- set label = "Movies" if t == "movies" else "TV shows" %}
+        {%- if tabs | length > 1 %}
+      <a href="/?tab={{ t }}" data-keep-scroll {% if b.kind == t %}aria-current="page"{% endif %}>{{ label }}</a>
+        {%- else %}
+      <span class="tab-only">{{ label }}</span>
+        {%- endif %}
+      {%- endfor %}
     </nav>
     <input type="search" class="grid-filter" data-role="grid-filter" placeholder="Filter {{ b.entries | length }} {{ 'movies' if b.kind == 'movies' else 'shows' }}…" aria-label="Filter titles">
   </div>
@@ -21,6 +28,9 @@
     {% endfor %}
   </ul>
   <p class="muted" data-role="grid-empty" hidden>Nothing matches.</p>
+
+{% elif b.kind == "none" %}
+  <p class="muted">Nothing on this server has been shared with you yet. Ask the server's owner to share something in Plex, then sign out and back in.</p>
 
 {% elif b.kind == "seasons" %}
   <h2>Seasons</h2>
