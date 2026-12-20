@@ -4,8 +4,10 @@ Search the subtitles of every movie and TV episode in your Plex library, pick a 
 (plus a few lines either side), and turn it into a short GIF, MP4 or WebP with burned-in captions.
 A self-hosted rewrite of the 2019 [QuoteGIFr](https://github.com/Acera-chan/QuoteGIFr) class project.
 
-> **Status:** early development. Done: renderer, Plex sync + subtitle index, scoped search,
-> clip editor, Plex sign-in with owner approval, Cloudflare R2 publishing. Next: editor polish, first deployment.
+> **Status:** in use: self-hosted on Unraid and open to the Plex server's users since December 2026.
+> Features: renderer, Plex sync + subtitle index, scoped search, clip editor, Plex sign-in with owner
+> approval and per-user limits (each user sees only what the server shares with them), Cloudflare R2
+> publishing with view counts. Planned: editor polish.
 
 ## How it works
 
