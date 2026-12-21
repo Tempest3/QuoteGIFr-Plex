@@ -47,6 +47,7 @@ class Recipe(BaseModel):
     end_ms: int = Field(ge=0)
     captions: list[CaptionIn] = Field(default_factory=list, max_length=40)
     burn_captions: bool = True
+    caption_size: Literal["s", "m", "l"] = "m"
     width: int = 480
     fps: int = 12
     fmt: Format = "gif"
@@ -300,7 +301,8 @@ async def render_clip(
         w, h = output_size(info, recipe.width)
         ass_path = work_dir / "clip.ass"
         caps = [Caption(c.start_ms, c.end_ms, c.text) for c in recipe.captions]
-        ass_path.write_text(build_clip_ass(caps, recipe.start_ms, recipe.end_ms, w, h), encoding="utf-8")
+        ass_path.write_text(build_clip_ass(caps, recipe.start_ms, recipe.end_ms, w, h,
+                                                  size_name=recipe.caption_size), encoding="utf-8")
     tmp_out = work_dir / f"out.{recipe.fmt}"
     await _run_with_fallback(
         lambda a: build_command(src, recipe, info, tmp_out, ass_path, fonts_dir, a), accel, timeout_s)

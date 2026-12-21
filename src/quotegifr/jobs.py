@@ -34,6 +34,7 @@ class ClipRequest:
     pad_before_ms: int = 250
     pad_after_ms: int = 400
     burn_captions: bool = True
+    caption_size: str = "m"
     fmt: str = "gif"
     width: int = 480
     fps: int = 12
@@ -78,7 +79,7 @@ def build_recipe(conn: sqlite3.Connection, req: ClipRequest, max_clip_ms: int) -
         if text.strip():
             caps.append(CaptionIn(start_ms=ln.start_ms, end_ms=ln.end_ms, text=text, idx=ln.idx))
     recipe = Recipe(media_key=req.media_key, start_ms=start, end_ms=end, captions=caps,
-                    burn_captions=req.burn_captions, fmt=req.fmt, width=req.width, fps=req.fps,
+                    burn_captions=req.burn_captions, caption_size=req.caption_size, fmt=req.fmt, width=req.width, fps=req.fps,
                     source_lines=(req.start_idx, req.end_idx))
     recipe.check_limits(max_clip_ms, m["duration_ms"])
     return recipe

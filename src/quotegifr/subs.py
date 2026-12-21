@@ -96,6 +96,17 @@ def sanitize_caption(text: str, max_len: int = 200) -> str:
     return "\n".join(r.strip() for r in text.split("\n") if r.strip())
 
 
+# Caption text size as (share of output width, cap as share of output height). Clips are mostly seen small
+# (a phone, inside a chat), where the width is what limits them, so size follows width; the cap keeps very
+# wide films (2.39:1) from being covered by text.
+CAPTION_SIZES = {"s": (0.064, 0.13), "m": (0.076, 0.16), "l": (0.09, 0.19)}
+
+
+def caption_px(width: int, height: int, size: str = "m") -> int:
+    fw, fh = CAPTION_SIZES[size]
+    return max(14, min(round(width * fw), round(height * fh)))
+
+
 def build_clip_ass(
     captions: list[Caption],
     clip_start_ms: int,
@@ -103,6 +114,7 @@ def build_clip_ass(
     width: int,
     height: int,
     font: str = "Anton",
+    size_name: str = "m",
 ) -> str:
     """ASS file for one clip, timed relative to clip start, sized in output pixels."""
     subs = pysubs2.SSAFile()
@@ -110,7 +122,7 @@ def build_clip_ass(
     subs.info["PlayResY"] = str(height)
     subs.info["WrapStyle"] = "0"
     subs.info["ScaledBorderAndShadow"] = "yes"
-    size = max(14, round(height * 0.085))
+    size = caption_px(width, height, size_name)
     subs.styles["Default"] = pysubs2.SSAStyle(
         fontname=font,
         fontsize=size,

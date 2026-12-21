@@ -218,7 +218,7 @@ def clip_page(request: Request, media_key: int, idx: int, end: int | None = None
             init = {
                 "start_idx": sel[0], "end_idx": sel[1], "in_ms": r["start_ms"], "out_ms": r["end_ms"],
                 "fmt": r["fmt"], "width": r["width"], "fps": r["fps"], "burn_captions": r["burn_captions"],
-                "captions": overrides,
+                "caption_size": r.get("caption_size", "m"), "captions": overrides,
             }
     elif end is not None and idx <= end <= idx + 40:
         init["end_idx"] = end
@@ -322,6 +322,7 @@ class RenderIn(BaseModel):
     end_ms: int | None = Field(None, ge=0)
     captions: dict[int, str] | None = None
     burn_captions: bool = True
+    caption_size: str = Field("m", pattern="^[sml]$")
     fmt: str = Field("gif", pattern="^(gif|mp4|webp)$")
     width: int = 480
     fps: int = 12

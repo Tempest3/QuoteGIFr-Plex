@@ -173,7 +173,8 @@ def test_editor_trim_captions_preview_and_reopen(tmp_path, sample_video):
 
         # trimmed render with an edited caption
         r = client.post("/api/renders", json=body | {"end_idx": 2, "start_ms": 1900, "end_ms": 4500,
-                                                     "captions": {"1": "Custom words", "2": ""}, "fmt": "mp4"})
+                                                     "captions": {"1": "Custom words", "2": ""}, "fmt": "mp4",
+                                                     "caption_size": "l"})
         assert r.status_code == 202, r.text
         rid = r.json()["id"]
         assert _wait(client, rid)["status"] == "done"
@@ -187,6 +188,8 @@ def test_editor_trim_captions_preview_and_reopen(tmp_path, sample_video):
         assert init["start_idx"] == 1 and init["end_idx"] == 2
         assert (init["in_ms"], init["out_ms"], init["fmt"]) == (1900, 4500, "mp4")
         assert init["captions"] == {"1": "Custom words", "2": ""}
+        assert init["caption_size"] == "l"
+        assert client.post("/api/previews", json=body | {"caption_size": "xl"}).status_code == 422
 
 
 def test_clip_page_end_param_and_nav(tmp_path):

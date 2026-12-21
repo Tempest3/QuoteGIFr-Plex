@@ -150,6 +150,16 @@ function initEditor() {
   form.elements.width.value = String(init.width || 480);
   form.elements.fps.value = String(init.fps || 12);
   form.elements.burn_captions.checked = init.burn_captions ?? true;
+  form.elements.caption_size.value = init.caption_size || "m";
+  // captions off: no size choice, and the text editors are hidden and disabled
+  const captionsOn = () => form.elements.burn_captions.checked;
+  function syncCaptions() {
+    form.elements.caption_size.disabled = !captionsOn();
+    $("#caption-edit").hidden = !captionsOn();
+    for (const ta of $("#captions").querySelectorAll("textarea")) ta.disabled = !captionsOn();
+  }
+  form.elements.burn_captions.addEventListener("change", syncCaptions);
+  syncCaptions();
 
   const rows = () => [...list.children];
   const row = (idx) => list.querySelector(`[data-idx="${idx}"]`);
@@ -264,7 +274,7 @@ function initEditor() {
       const r = row(i);
       if (!r) continue;
       const orig = r.querySelector(".x").textContent;
-      const ta = el("textarea", { rows: 2, maxLength: 200, value: state.captions[i] ?? orig });
+      const ta = el("textarea", { rows: 2, maxLength: 200, value: state.captions[i] ?? orig, disabled: !captionsOn() });
       ta.addEventListener("input", () => {
         if (ta.value === orig) delete state.captions[i]; else state.captions[i] = ta.value;
       });
@@ -310,7 +320,7 @@ function initEditor() {
       media_key: mediaKey, start_idx: state.start, end_idx: state.end,
       start_ms: state.inMs, end_ms: state.outMs, captions: state.captions,
       fmt: fd.get("fmt"), width: Number(fd.get("width")), fps: Number(fd.get("fps")),
-      burn_captions: fd.get("burn_captions") === "on", ...extra,
+      burn_captions: fd.get("burn_captions") === "on", caption_size: form.elements.caption_size.value, ...extra,
     };
   }
   async function post(url, body) {

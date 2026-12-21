@@ -48,8 +48,15 @@
   </section>
 
   <section class="panel">
-    <details>
-      <summary><h2>3 · Captions <span class="muted">(optional edits)</span></h2></summary>
+    <h2>3 · Captions</h2>
+    <div class="options caption-opts">
+      <label class="check"><input type="checkbox" name="burn_captions" form="render-form"> Show captions</label>
+      <label>Size
+        <select name="caption_size" form="render-form"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select>
+      </label>
+    </div>
+    <details id="caption-edit">
+      <summary>Edit the caption text <span class="muted">(optional)</span></summary>
       <div id="captions"></div>
     </details>
   </section>
@@ -64,10 +71,11 @@
     <label>FPS
       <select name="fps"><option>10</option><option>12</option><option>15</option></select>
     </label>
-    <label class="check"><input type="checkbox" name="burn_captions"> Captions</label>
     <span class="spacer"></span>
-    <button type="button" class="secondary" data-action="preview" {% if not m.playable %}disabled data-unplayable{% endif %}>Preview</button>
-    <button type="submit" {% if not m.playable %}disabled data-unplayable{% endif %}>Make it</button>
+    <span class="actions">
+      <button type="button" class="secondary" data-action="preview" {% if not m.playable %}disabled data-unplayable{% endif %}>Preview</button>
+      <button type="submit" {% if not m.playable %}disabled data-unplayable{% endif %}>Make it</button>
+    </span>
   </form>
   <div class="status" id="render-status" aria-live="polite"></div>
 </div>

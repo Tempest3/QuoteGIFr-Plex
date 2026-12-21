@@ -39,6 +39,13 @@ def test_clip_ass_shifts_and_clips_times():
     assert "PlayResX: 480" in ass
 
 
+def test_caption_sizes_follow_width_and_are_capped_by_height():
+    assert [subs.caption_px(480, 270, k) for k in "sml"] == [31, 36, 43]
+    assert [subs.caption_px(480, 200, k) for k in "sml"] == [26, 32, 38]  # 2.39:1, capped by height
+    ass = subs.build_clip_ass([subs.Caption(0, 1000, "a")], 0, 1000, 480, 270, size_name="l")
+    assert "Style: Default,Anton,43," in ass
+
+
 def test_multiline_sdh_cue_is_removed():
     assert subs.clean_text("[ Bongo Drums,\nBullet Ricochets ]") == ""
     assert subs.clean_text("(GASPS\nLOUDLY) What?") == "What?"
