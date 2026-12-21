@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import catalog, db, index, publish, render
+from . import catalog, db, index, indexer, publish, render
 from .config import Settings
 from .pathmap import UnmappedPathError
 from .render import CaptionIn, Recipe, RenderError, render_clip
@@ -99,9 +99,16 @@ def resolve_source(conn: sqlite3.Connection, settings: Settings, media_key: int)
     m = catalog.media(conn, media_key)
     if m is None or not m["file_path"]:
         raise FileNotFoundError("this title is no longer in the Plex library")
+    src = Path(settings.paths.to_local(m["file_path"]))
+    if not m["playable"] or not src.exists():
+        # The file may have been renamed or moved since the last sync: ask Plex for its current one.
+        if indexer.refresh_item(conn, settings, media_key):
+            m = catalog.media(conn, media_key)
+            if m is None or not m["file_path"]:
+                raise FileNotFoundError("this title is no longer in the Plex library")
+            src = Path(settings.paths.to_local(m["file_path"]))
     if not m["playable"]:
         raise FileNotFoundError(m["video_problem"] or "the video file is missing on the server")
-    src = Path(settings.paths.to_local(m["file_path"]))
     if not src.exists():
         raise FileNotFoundError("video file not found on the server")
     return m, src

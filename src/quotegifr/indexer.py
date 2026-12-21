@@ -52,12 +52,14 @@ def sync_library(
 ) -> SyncStats:
     """Mirror Plex movies/episodes into `media`, choosing a subtitle track for each.
 
-    Without `full`, only items whose Plex `updatedAt` changed are re-fetched.
+    Without `full`, only items whose Plex `updatedAt` or video file (path or size) changed are
+    re-fetched. Plex often keeps `updatedAt` when a file is renamed or moved, so the file is compared too.
     """
     t0 = time.monotonic()
     st = SyncStats()
     langs = settings.sub_lang_list
-    known = {r["rating_key"]: r["plex_updated_at"] for r in conn.execute("SELECT rating_key, plex_updated_at FROM media")}
+    known = {r["rating_key"]: (r["plex_updated_at"], r["file_path"], r["file_size"])
+             for r in conn.execute("SELECT rating_key, plex_updated_at, file_path, file_size FROM media")}
 
     for sec in plex.sections():
         sid = int(sec["key"])
@@ -68,7 +70,7 @@ def sync_library(
         for md in plex.list_items(sid, sec["type"]):
             key = int(md["ratingKey"])
             seen_here.add(key)
-            if full or key not in known or known[key] != _int(md.get("updatedAt")):
+            if full or key not in known or _changed(known[key], md):
                 todo.append(key)
         st.seen += len(seen_here)
         if progress:
@@ -103,6 +105,53 @@ def sync_library(
     st.seconds = time.monotonic() - t0
     set_kv(conn, "last_sync", {"at": int(time.time()), "full": full, **asdict(st)})
     return st
+
+
+def _listed_file(md: dict) -> tuple[str | None, int | None] | None:
+    """(path, size) of the first video part in a listing entry, or None if the listing has no parts."""
+    media = md.get("Media") or []
+    parts = (media[0].get("Part") or []) if media else []
+    if not parts:
+        return None
+    return parts[0].get("file"), _int(parts[0].get("size"))
+
+
+def _changed(known: tuple[int | None, str | None, int | None], md: dict) -> bool:
+    updated, path, size = known
+    if updated != _int(md.get("updatedAt")):
+        return True
+    listed = _listed_file(md)
+    return listed is not None and listed != (path, size)
+
+
+def refresh_item(conn: sqlite3.Connection, settings: Settings, rating_key: int,
+                 plex: PlexClient | None = None) -> bool:
+    """Re-read one movie or episode from Plex now (e.g. its file was renamed since the last sync).
+
+    Returns True if Plex still has it and the row was updated.
+    """
+    if not settings.plex_url or not settings.plex_token.get_secret_value():
+        return False
+    own = plex is None
+    if own:
+        plex = PlexClient(settings.plex_url, settings.plex_token.get_secret_value(), settings.plex_timeout_s)
+    try:
+        batch = plex.metadata([rating_key])
+    except Exception:  # noqa: BLE001 - Plex unreachable: the caller reports the missing file
+        log.warning("couldn't re-read item %s from Plex", rating_key, exc_info=True)
+        return False
+    finally:
+        if own:
+            plex.close()
+    for md in batch:
+        item = Item.from_metadata(md)
+        if item.rating_key != rating_key or item.kind not in ("movie", "episode"):
+            continue
+        with conn:
+            _upsert(conn, item, settings.sub_lang_list, existed=True, settings=settings)
+        log.info("re-read %s from Plex: now %s", rating_key, item.file_path)
+        return True
+    return False
 
 
 def _video_problem(settings: Settings | None, item: Item) -> str | None:

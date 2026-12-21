@@ -7,10 +7,10 @@ from conftest import SAMPLE_SRT
 SIDE = {"streamType": 3, "id": 100, "codec": "srt", "languageCode": "eng", "key": "/library/streams/100", "index": 3}
 
 
-def md(key, updated=1, streams=None, size=10, title=None):
+def md(key, updated=1, streams=None, size=10, title=None, file=None):
     return {"ratingKey": str(key), "type": "movie", "title": title or f"Movie {key}", "year": 2000,
             "updatedAt": updated, "duration": 60000,
-            "Media": [{"Part": [{"file": f"/data/movies/{key}.mkv", "size": size,
+            "Media": [{"Part": [{"file": file or f"/data/movies/{key}.mkv", "size": size,
                                  "Stream": [dict(SIDE, id=key * 10)] if streams is None else streams}]}]}
 
 
@@ -24,7 +24,11 @@ class FakePlex:
         return [{"key": "1", "type": "movie", "title": "Movies"}]
 
     def list_items(self, sid, stype):
-        return [{"ratingKey": m["ratingKey"], "updatedAt": m["updatedAt"]} for m in self.items.values()]
+        # Like Plex: the listing has the parts' file and size, but no streams.
+        return [{"ratingKey": m["ratingKey"], "updatedAt": m["updatedAt"],
+                 "Media": [{"Part": [{k: v for k, v in pt.items() if k != "Stream"}
+                                     for pt in m["Media"][0]["Part"]]}]}
+                for m in self.items.values()]
 
     def metadata(self, keys):
         self.metadata_calls += 1
@@ -68,6 +72,38 @@ def test_sync_index_and_incremental(conn, tmp_path):
     indexer.sync_library(conn, plex, s)
     indexer.index_pending_plex(conn, plex, s)
     assert plex.downloads == [555]
+
+
+def test_renamed_file_is_picked_up_without_updated_at_change(conn, tmp_path):
+    # Plex often keeps updatedAt when a file is renamed or moved (seen with 4k+ episodes).
+    plex = FakePlex([md(1), md(2)])
+    s = settings(tmp_path)
+    indexer.sync_library(conn, plex, s)
+    indexer.index_pending_plex(conn, plex, s)
+    plex.items[1] = md(1, file="/data/movies/Movie 1 [h265].mkv")
+    plex.items[2] = md(2, size=11)
+    plex.downloads.clear()
+    st = indexer.sync_library(conn, plex, s)
+    assert st.fetched == 2
+    rows = dict(conn.execute("SELECT rating_key, file_path FROM media").fetchall())
+    assert rows[1] == "/data/movies/Movie 1 [h265].mkv"
+    assert conn.execute("SELECT file_size FROM media WHERE rating_key = 2").fetchone()[0] == 11
+    indexer.index_pending_plex(conn, plex, s)
+    assert plex.downloads == []  # same subtitle track: the index is kept
+    assert indexer.sync_library(conn, plex, s).fetched == 0
+
+
+def test_refresh_item_rereads_one_title(conn, tmp_path):
+    plex = FakePlex([md(1)])
+    s = settings(tmp_path)
+    indexer.sync_library(conn, plex, s)
+    plex.items[1] = md(1, file="/data/movies/moved/1.mkv")
+    s = Settings(config_dir=tmp_path, sub_langs="en", plex_url="http://plex", plex_token="t")
+    assert indexer.refresh_item(conn, s, 1, plex=plex)
+    assert conn.execute("SELECT file_path FROM media WHERE rating_key = 1").fetchone()[0] == "/data/movies/moved/1.mkv"
+    plex.items.clear()
+    plex.metadata = lambda keys: []
+    assert not indexer.refresh_item(conn, s, 1, plex=plex)
 
 
 def test_removed_items_are_deleted_but_empty_listing_is_ignored(conn, tmp_path):
