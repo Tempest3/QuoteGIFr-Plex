@@ -14,13 +14,14 @@
     {% set me_ = current_user %}
     {% if me_ %}
     <div class="user">
-      {% if me_.is_admin %}<a href="/admin">Admin{% if me_.pending %} <span class="badge" title="pending requests">{{ me_.pending }}</span>{% endif %}</a>{% endif %}
+      {% if me_.is_admin %}<a href="/admin">Admin{% if me_.pending %} <span class="badge">{{ me_.pending }} waiting</span>{% endif %}</a>{% endif %}
       <span class="muted">{{ me_.username }}</span>
       {% if me_.plex_id %}<form method="post" action="/logout"><button class="link" type="submit">Sign out</button></form>{% endif %}
     </div>
     {% endif %}
   </header>
   <main>
+    <div id="sr-status" class="visually-hidden" role="status" aria-live="polite"></div>
     {% block content %}{% endblock %}
   </main>
   <script src="{{ url_for('static', path='app.js') }}?v={{ asset_version('app.js') }}" defer></script>

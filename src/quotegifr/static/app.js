@@ -9,6 +9,8 @@ const getJSON = async (url) => {
 };
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const el = (tag, props = {}, text) => { const e = Object.assign(document.createElement(tag), props); if (text != null) e.textContent = text; return e; };
+// Screen-reader announcements through the page's one polite live region (base.html).
+const announce = (text) => { const r = $("#sr-status"); if (r) { r.textContent = ""; setTimeout(() => { r.textContent = text; }, 50); } };
 
 // ---- search page: scope picker -------------------------------------------
 function goScope(scope) {
@@ -197,7 +199,8 @@ function initEditor() {
   });
 
   function lineEl(ln) {
-    const li = el("li", { className: "line", tabIndex: 0, role: "button" });
+    const li = el("li", { className: "line", tabIndex: 0, role: "option" });
+    li.setAttribute("aria-selected", "false");
     Object.assign(li.dataset, { idx: ln.idx, startMs: ln.start_ms, endMs: ln.end_ms });
     li.append(el("span", { className: "t" }, fmtMs(ln.start_ms)), el("span", { className: "x" }, ln.text));
     return li;
@@ -286,12 +289,25 @@ function initEditor() {
   }
 
   // ---- paint
+  const barMsg = $("#bar-msg"), selSummary = $("#sel-summary");
+  function barMessage(text) { barMsg.textContent = text || ""; barMsg.hidden = !text; }
+  const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+  function summary() {
+    const n = state.end - state.start + 1;
+    const span = n === 1 ? fmtMs(lineStart(state.start)) : `${fmtMs(lineStart(state.start))}–${fmtMs(lineStart(state.end))}`;
+    return { short: `${n} line${n === 1 ? "" : "s"} · ${secs(clipMs())}`, long: `${n} line${n === 1 ? "" : "s"} selected, ${n === 1 ? "at " + fmtMs(lineStart(state.start)) : "from " + fmtMs(lineStart(state.start)) + " to " + fmtMs(lineStart(state.end))}. Clip ${secs(clipMs())}` };
+  }
+  // Announce only once things settle, so dragging a slider doesn't read out every step.
+  const announceSoon = debounce((text) => announce(text), 700);
   function render() {
     for (const li of rows()) {
       const idx = Number(li.dataset.idx);
       const sel = idx >= state.start && idx <= state.end;
+      const off = !sel && !wouldFit(idx);
       li.classList.toggle("selected", sel);
-      li.classList.toggle("disabled", !sel && !wouldFit(idx));
+      li.classList.toggle("disabled", off);
+      li.setAttribute("aria-selected", String(sel));
+      if (off) li.setAttribute("aria-disabled", "true"); else li.removeAttribute("aria-disabled");
     }
     const lo = Math.max(0, lineStart(state.start) - windowMs);
     const hi = Math.min(durationMs, lineEnd(state.end) + windowMs);
@@ -299,12 +315,17 @@ function initEditor() {
       Object.assign(ranges[which], { min: lo, max: hi });
       ranges[which].value = which === "in" ? state.inMs : state.outMs;
       outputs[which].textContent = fmtMs(which === "in" ? state.inMs : state.outMs);
+      ranges[which].setAttribute("aria-valuetext", fmtMs(which === "in" ? state.inMs : state.outMs));
     }
     const ms = clipMs(), over = ms > maxMs;
     $("#meter-fill").style.width = `${Math.min(100, (ms / maxMs) * 100)}%`;
     $("#meter-fill").classList.toggle("over", over);
     $("#meter-text").textContent = `${(ms / 1000).toFixed(2)} s of ${(maxMs / 1000).toFixed(0)} s max` + (over ? " — too long" : "");
-    for (const b of ed.querySelectorAll('[data-action="preview"], #render-form [type=submit]')) {
+    const sum = summary();
+    selSummary.textContent = sum.short + (over ? ` — over the ${maxMs / 1000} s limit` : "");
+    selSummary.classList.toggle("over", over);
+    announceSoon(sum.long + (over ? `, which is over the ${maxMs / 1000} second limit` : ""));
+    for (const b of ed.querySelectorAll('[data-action="preview"], #make-btn')) {
       if (!b.hasAttribute("data-unplayable")) b.disabled = over || b.dataset.busy === "1";
     }
     if (capBox.dataset.range !== `${state.start}-${state.end}`) {
@@ -333,7 +354,12 @@ function initEditor() {
   async function busy(btn, label, fn) {
     btn.dataset.busy = "1"; btn.disabled = true;
     const old = btn.textContent; btn.textContent = label;
-    try { await fn(); } catch (err) { status.replaceChildren(el("p", { className: "notice" }, String(err.message || err))); }
+    barMessage("");
+    try { await fn(); } catch (err) {
+      const msg = String(err.message || err);
+      status.replaceChildren(el("p", { className: "notice" }, msg));
+      barMessage(msg); announce(msg);
+    }
     finally { btn.dataset.busy = ""; btn.textContent = old; render(); }
   }
   $('[data-action="preview"]', ed).addEventListener("click", (e) => busy(e.currentTarget, "Previewing…", async () => {
@@ -341,10 +367,19 @@ function initEditor() {
     const p = await post("/api/previews", payload());
     status.replaceChildren(el("video", { src: p.url, autoplay: true, loop: true, muted: true, playsInline: true, className: "preview" }),
                           el("p", { className: "hint" }, "Low-resolution preview. Make it when the timing looks right."));
+    announce("Preview ready, below the options.");
+    // The preview appears under the options; if that's off screen, offer a way there (no automatic jump).
+    const r = status.getBoundingClientRect();
+    showStatus.hidden = r.top < innerHeight - $("#action-bar").offsetHeight;
   }));
+  const showStatus = $('[data-action="show-status"]', ed);
+  showStatus.addEventListener("click", () => { status.scrollIntoView({ behavior: "smooth", block: "center" }); showStatus.hidden = true; });
+  addEventListener("scroll", () => {
+    if (!showStatus.hidden && status.getBoundingClientRect().top < innerHeight - $("#action-bar").offsetHeight) showStatus.hidden = true;
+  }, { passive: true });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    busy(form.querySelector("[type=submit]"), "Rendering…", async () => {
+    busy($("#make-btn"), "Rendering…", async () => {
       status.replaceChildren(el("p", { className: "spinner" }, "Rendering…"));
       const body = await post("/api/renders", payload());
       const s = await poll(body.id, () => {});
@@ -375,6 +410,7 @@ function initResult() {
 const linkOf = (b) => (b.dataset.target ? $(b.dataset.target).value : b.dataset.url);
 
 function flash(b, text) {
+  announce(text);
   b.dataset.label ??= b.textContent;
   b.textContent = text;
   clearTimeout(b._reset);
@@ -409,6 +445,8 @@ document.addEventListener("click", async (e) => {
 // Share sheets are a phone/tablet thing; on computers the Copy button covers it.
 if (navigator.share && matchMedia("(pointer: coarse)").matches) {
   for (const b of document.querySelectorAll('[data-action="share"]')) b.hidden = false;
+  // With a share sheet available, Share is the main action and Copy steps back.
+  document.querySelector('[data-role="copy-main"]')?.classList.add("secondary");
 }
 
 // ---- navigation: "Back to results" returns to the last search in this tab

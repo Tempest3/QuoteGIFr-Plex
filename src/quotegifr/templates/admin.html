@@ -59,7 +59,7 @@
       <td class="row-menu">
         {% if not locked %}
         <details class="menu">
-          <summary aria-label="Actions for {{ u.username }}" title="Actions">⋯</summary>
+          <summary aria-label="Actions for {{ u.username }}">⋯</summary>
           <form method="post" action="/admin/users/{{ u.plex_id }}" data-keep-scroll>
             <input type="hidden" name="back" value="{{ back }}">
             {% if u.status == "approved" and not u.is_admin %}<button name="action" value="make_admin">Make admin</button>{% endif %}
@@ -102,8 +102,8 @@
       <td class="name"><a href="/r/{{ c.id }}">{{ c.label }}</a> <span class="muted">{{ c.fmt }}</span></td>
       <td data-label="By">{{ c.username or "—" }}</td>
       <td data-label="Size" class="nowrap">{{ "%.1f MB" | format(c.bytes / 1e6) if c.bytes else "—" }}</td>
-      <td data-label="Views"{% if c.last_hit_at %} title="last viewed {{ c.last_hit_at }} UTC"{% endif %}>{{ c.hit_count }}</td>
-      <td data-label="Where">{% if c.published_url %}R2{% elif c.r2_evicted_at %}<span class="muted" title="Taken off R2 on {{ c.r2_evicted_at }} to make room; it is made again when someone opens it">off R2</span>{% elif c.status != "done" %}{{ c.status }}{% else %}<span title="{{ c.publish_error or '' }}">local{% if c.publish_error %} ⚠{% endif %}</span>{% endif %}</td>
+      <td data-label="Views">{{ c.hit_count }}{% if c.last_hit_at %} <span class="muted small">· last {{ c.last_hit_at }} UTC</span>{% endif %}</td>
+      <td data-label="Where">{% if c.published_url %}R2{% elif c.r2_evicted_at %}off R2 <span class="muted small">since {{ c.r2_evicted_at }}; made again when opened</span>{% elif c.status != "done" %}{{ c.status }}{% else %}local{% if c.publish_error %} ⚠ <span class="muted small">{{ c.publish_error }}</span>{% endif %}{% endif %}</td>
       <td data-label="Made">{{ c.created_at }}</td>
       <td class="row-menu"><form method="post" action="/admin/clips/{{ c.id }}/delete" data-keep-scroll onsubmit="return confirm('Delete this clip everywhere? Its links will stop working.')"><input type="hidden" name="back" value="{{ back }}"><button class="link">Delete</button></form></td>
     </tr>

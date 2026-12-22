@@ -15,9 +15,9 @@
     <h2>1 · Pick the lines</h2>
     <p class="hint">Tap a line to extend the selection to it; tap an end of the selection to shrink it; tap a middle line to start over from it.</p>
     <button type="button" class="link more" data-action="more-before">↑ Load earlier lines</button>
-    <ol class="lines" id="lines">
+    <ol class="lines" id="lines" role="listbox" aria-multiselectable="true" aria-label="Subtitle lines">
       {% for ln in lines %}
-      <li class="line" data-idx="{{ ln.idx }}" data-start-ms="{{ ln.start_ms }}" data-end-ms="{{ ln.end_ms }}" tabindex="0" role="button">
+      <li class="line" data-idx="{{ ln.idx }}" data-start-ms="{{ ln.start_ms }}" data-end-ms="{{ ln.end_ms }}" tabindex="0" role="option" aria-selected="false">
         <span class="t">{{ ln.start_ms | ms }}</span><span class="x">{{ ln.text }}</span>
       </li>
       {% endfor %}
@@ -27,7 +27,7 @@
 
   <section class="panel">
     <h2>2 · Trim</h2>
-    <div class="meter" aria-live="polite"><div class="meter-fill" id="meter-fill"></div><span id="meter-text"></span></div>
+    <div class="meter"><div class="meter-fill" id="meter-fill"></div><span id="meter-text"></span></div>
     <div class="trim">
       <figure class="frame"><img id="frame-in" alt="first frame"><figcaption>First frame</figcaption></figure>
       <figure class="frame"><img id="frame-out" alt="last frame"><figcaption>Last frame</figcaption></figure>
@@ -37,10 +37,10 @@
       <label>{{ name }} <output id="{{ which }}-time"></output></label>
       <input type="range" id="{{ which }}-range" step="10" aria-label="{{ name }} time">
       <span class="nudges">
-        <button type="button" class="small" data-nudge="-100">−0.1s</button>
-        <button type="button" class="small" data-nudge="-42">−1f</button>
-        <button type="button" class="small" data-nudge="42">+1f</button>
-        <button type="button" class="small" data-nudge="100">+0.1s</button>
+        <button type="button" class="small" data-nudge="-100" aria-label="{{ name }}: 0.1 seconds earlier">−0.1s</button>
+        <button type="button" class="small" data-nudge="-42" aria-label="{{ name }}: one frame earlier">−1f</button>
+        <button type="button" class="small" data-nudge="42" aria-label="{{ name }}: one frame later">+1f</button>
+        <button type="button" class="small" data-nudge="100" aria-label="{{ name }}: 0.1 seconds later">+0.1s</button>
       </span>
     </div>
     {% endfor %}
@@ -73,12 +73,20 @@
     <label>FPS
       <select name="fps"><option>10</option><option>12</option><option>15</option></select>
     </label>
-    <span class="spacer"></span>
-    <span class="actions">
-      <button type="button" class="secondary" data-action="preview" {% if not m.playable %}disabled data-unplayable{% endif %}>Preview</button>
-      <button type="submit" {% if not m.playable %}disabled data-unplayable{% endif %}>Make it</button>
-    </span>
   </form>
   <div class="status" id="render-status" aria-live="polite"></div>
+
+  {# Always in view at the bottom of the screen: what's selected, and the two actions. #}
+  <div class="action-bar" id="action-bar">
+    <div class="bar-text">
+      <span id="sel-summary"></span>
+      <span class="bar-msg" id="bar-msg" hidden></span>
+      <button type="button" class="link" data-action="show-status" hidden>View preview ↓</button>
+    </div>
+    <span class="actions">
+      <button type="button" class="secondary" data-action="preview" {% if not m.playable %}disabled data-unplayable{% endif %}>Preview</button>
+      <button type="submit" form="render-form" id="make-btn" {% if not m.playable %}disabled data-unplayable{% endif %}>Make it</button>
+    </span>
+  </div>
 </div>
 {% endblock %}

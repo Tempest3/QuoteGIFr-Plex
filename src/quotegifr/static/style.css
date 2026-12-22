@@ -1,5 +1,8 @@
 :root {
   --bg: #111317; --fg: #e8e6e3; --muted: #9aa0a6; --accent: #e5a00d; --card: #1b1e24;
+  /* Edges of inputs, dropdowns and secondary buttons: at least 3:1 against the card and panel colors (WCAG 1.4.11). */
+  --line: #6b7480;
+  --focus: #f1f3f5;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -22,7 +25,7 @@ button, .button {
 button:disabled { opacity: .5; cursor: default; }
 button.link { background: none; color: var(--muted); padding: 0 .25rem; font-weight: 400; }
 input[type=search], select {
-  background: var(--card); color: var(--fg); border: 1px solid #333944; border-radius: 6px; padding: .5rem .7rem;
+  background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: .5rem .7rem;
 }
 .notice { background: var(--card); border-left: 3px solid var(--accent); padding: .75rem 1rem; }
 .hint, .muted { color: var(--muted); font-size: .875rem; }
@@ -38,7 +41,7 @@ input[type=search], select {
 .picker input { width: 100%; }
 .suggestions {
   position: absolute; z-index: 5; left: 0; right: 0; margin: .25rem 0 0; padding: .25rem 0; list-style: none;
-  background: var(--card); border: 1px solid #333944; border-radius: 6px; max-height: 20rem; overflow: auto;
+  background: var(--card); border: 1px solid var(--line); border-radius: 6px; max-height: 20rem; overflow: auto;
 }
 .suggestions li { padding: .4rem .7rem; cursor: pointer; display: flex; gap: .5rem; }
 .suggestions li:hover, .suggestions li.active { background: #262b34; }
@@ -68,7 +71,7 @@ input[type=search], select {
 .options label.check { display: flex; align-items: center; gap: .4rem; color: var(--fg); font-size: 1rem; }
 .caption-opts { margin: .5rem 0 .75rem; align-items: center; }
 /* Caption text size: three "A" buttons of growing size (a radio group, named for screen readers). */
-.size-pick { display: inline-flex; gap: 2px; padding: 3px; background: var(--bg); border: 1px solid #333944; border-radius: 10px; }
+.size-pick { display: inline-flex; gap: 2px; padding: 3px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
 .size-pick label { position: relative; display: grid; place-items: center; width: 2.6rem; height: 2.2rem; border-radius: 7px;
   cursor: pointer; color: var(--fg); font-weight: 700; line-height: 1; }
 .size-pick input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
@@ -92,12 +95,13 @@ input[type=search], select {
 .source { color: var(--muted); margin: 0; }
 .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 .linkbox { display: grid; gap: .3rem; width: min(100%, 40rem); margin-top: .25rem; }
-.linkbox label { font-weight: 600; }
-.linkbox label .muted { font-weight: 400; }
-.linkrow { display: flex; gap: .5rem; }
-.linkrow input { flex: 1; min-width: 0; padding: .45rem .6rem; border-radius: 6px; border: 1px solid #333944;
-  background: var(--card); color: var(--fg); font-family: ui-monospace, monospace; font-size: .85rem; }
-.linkrow input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.linkbox label { font-size: .875rem; }
+.linkfield { width: 100%; padding: .45rem .6rem; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--card); color: var(--muted); font-family: ui-monospace, monospace; font-size: .8rem; }
+.share-main { display: flex; gap: .5rem; flex-wrap: wrap; margin: .25rem 0 .5rem; }
+button.big { font-size: 1.1rem; padding: .75rem 1.4rem; min-height: 48px; }
+.more-actions { list-style: none; padding: 0; margin: .75rem 0 0; display: grid; gap: .35rem; }
+.more-actions button.link { color: var(--accent); padding: 0; font-size: 1rem; text-decoration: underline; }
 
 /* navigation */
 .top { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
@@ -112,7 +116,7 @@ input[type=search], select {
 .panel summary { cursor: pointer; }
 .more { display: block; margin: .25rem 0; }
 .line { cursor: pointer; user-select: none; }
-.line:focus-visible { outline: 2px solid var(--accent); }
+.line:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .line.selected { background: #3a3119; outline: 1px solid var(--accent); }
 .line.disabled { opacity: .35; cursor: not-allowed; }
 .meter { position: relative; height: 1.6rem; background: var(--card); border-radius: 4px; overflow: hidden; margin-bottom: .75rem; }
@@ -129,11 +133,11 @@ input[type=search], select {
 .handle output { color: var(--fg); font-variant-numeric: tabular-nums; margin-left: .3rem; }
 .handle input[type=range] { width: 100%; accent-color: var(--accent); }
 .nudges { display: flex; gap: .25rem; }
-button.small { padding: .2rem .45rem; font-size: .8rem; font-weight: 500; background: var(--card); color: var(--fg); border: 1px solid #333944; }
-button.secondary, .button.secondary { background: var(--card); color: var(--fg); border: 1px solid #333944; }
+button.small { padding: .2rem .45rem; font-size: .8rem; font-weight: 500; background: var(--card); color: var(--fg); border: 1px solid var(--line); }
+button.secondary, .button.secondary { background: var(--card); color: var(--fg); border: 1px solid var(--line); }
 .caption { display: grid; grid-template-columns: 5.5rem 1fr; gap: .5rem; margin: .4rem 0; align-items: start; }
 .caption .t { color: var(--muted); font-variant-numeric: tabular-nums; padding-top: .4rem; }
-.caption textarea { background: var(--card); color: var(--fg); border: 1px solid #333944; border-radius: 6px; padding: .4rem .6rem; font: inherit; resize: vertical; }
+.caption textarea { background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: .4rem .6rem; font: inherit; resize: vertical; }
 .options .spacer { flex: 1; }
 video.preview { max-width: 100%; border-radius: 6px; }
 @media (max-width: 640px) {
@@ -179,14 +183,14 @@ table.users { width: 100%; border-collapse: collapse; }
 .menu summary { list-style: none; cursor: pointer; padding: .15rem .6rem; border-radius: 6px; color: var(--muted);
   font-size: 1.2rem; line-height: 1.2; border: 1px solid transparent; }
 .menu summary::-webkit-details-marker { display: none; }
-.menu summary:hover, .menu[open] summary { color: var(--fg); border-color: #333944; background: var(--card); }
+.menu summary:hover, .menu[open] summary { color: var(--fg); border-color: var(--line); background: var(--card); }
 .menu form { position: absolute; right: 0; top: calc(100% + .25rem); z-index: 10; min-width: 11rem; margin: 0;
-  background: var(--card); border: 1px solid #333944; border-radius: 8px; padding: .3rem; box-shadow: 0 6px 20px #0008;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .3rem; box-shadow: 0 6px 20px #0008;
   display: flex; flex-direction: column; }
 .menu form button { background: none; color: var(--fg); font-weight: 400; text-align: left; padding: .45rem .7rem; border-radius: 5px; }
 .menu form button:hover, .menu form button:focus-visible { background: #23272f; }
 .menu form button.danger { color: #ff7b72; }
-.menu form hr { border: 0; border-top: 1px solid #333944; margin: .3rem 0; }
+.menu form hr { border: 0; border-top: 1px solid var(--line); margin: .3rem 0; }
 .sort-select { display: none; }
 
 /* Phones: each user and clip becomes a card; sorting moves to a dropdown. */
@@ -244,3 +248,26 @@ table.users { width: 100%; border-collapse: collapse; }
 
 .frame img.failed { opacity: .25; }
 .frame figcaption { overflow-wrap: anywhere; }
+
+/* Keyboard focus: one clear ring on every interactive element (the dark theme hides the browser default). */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Editor: the selection summary and the two actions stay pinned to the bottom of the screen. */
+.action-bar { position: sticky; bottom: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem;
+  margin: 0 -.25rem; padding: .6rem .75rem; background: #15181dee; border: 1px solid #2b3038; border-radius: 10px 10px 0 0;
+  box-shadow: 0 -6px 18px #0009; backdrop-filter: blur(6px); }
+.action-bar .bar-text { flex: 1 1 10rem; margin: 0; display: grid; gap: .1rem; font-variant-numeric: tabular-nums; }
+.action-bar .bar-text button.link { justify-self: start; padding: 0; color: var(--accent); min-height: 0; }
+#sel-summary { font-weight: 600; }
+#sel-summary.over { color: #ff8a80; }
+.bar-msg { color: #ff8a80; font-size: .85rem; }
+.action-bar .actions { margin-left: auto; }
+
+/* Phones and touch screens: tap targets of at least 44px. */
+@media (pointer: coarse), (max-width: 640px) {
+  button.small { min-height: 44px; min-width: 44px; padding: .3rem .55rem; font-size: .9rem; }
+  button.link, .more-actions a { min-height: 44px; display: inline-flex; align-items: center; }
+  .action-bar button:not(.link) { min-height: 44px; }
+  .nav a, .user a, .user button.link { padding: .6rem .25rem; margin: -.6rem -.25rem; min-height: 0; }
+  .tabs a, .tabs .tab-only { padding: .6rem .9rem; }
+}

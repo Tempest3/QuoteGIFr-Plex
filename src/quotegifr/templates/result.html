@@ -23,17 +23,18 @@
   <p class="source">{{ label }}</p>
   {% set kind = {"gif": "GIF", "mp4": "video", "webp": "WebP"}[r.fmt] %}
   <div class="linkbox" id="linkbox"{% if status != "done" %} hidden{% endif %}>
-    <label for="file-link">Link to this {{ kind }} <span class="muted">· paste it into Discord, iMessage, anywhere</span></label>
-    <div class="linkrow">
-      <input id="file-link" type="text" readonly value="{{ abs_file_url }}" data-action="select-all">
-      <button type="button" data-action="copy" data-target="#file-link">Copy</button>
-      <button type="button" data-action="share" data-target="#file-link" data-title="{{ quote[:100] }}" class="secondary" hidden>Share…</button>
-    </div>
+    {# One main action: the link people paste into a chat. On phones the share sheet comes first. #}
+    <p class="share-main">
+      <button type="button" class="big" data-action="share" data-target="#file-link" data-title="{{ quote[:100] }}" hidden>Share…</button>
+      <button type="button" class="big" data-action="copy" data-target="#file-link" data-role="copy-main">Copy {{ kind }} link</button>
+    </p>
+    <label for="file-link" class="muted">Paste it into Discord, iMessage, anywhere:</label>
+    <input id="file-link" type="text" readonly value="{{ abs_file_url }}" class="linkfield" data-action="select-all">
   </div>
-  <p class="actions">
-    <a class="button secondary" href="{{ download_url }}" download>Download</a>
-    <button type="button" class="secondary" data-action="copy" data-url="{{ public_url }}/r/{{ r.id }}"
-            title="A page with the clip, the quote and where it's from">Copy page link</button>
-  </p>
+  <ul class="more-actions">
+    <li><a href="{{ download_url }}" download>Download the {{ kind }}</a></li>
+    <li><button type="button" class="link" data-action="copy" data-url="{{ public_url }}/r/{{ r.id }}">Copy page link</button>
+      <span class="muted">· a page with the clip, the quote and where it's from</span></li>
+  </ul>
 </div>
 {% endblock %}

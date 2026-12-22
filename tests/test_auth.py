@@ -132,7 +132,7 @@ def test_friend_waits_for_approval_then_gets_in(app):
         assert friend.get("/admin", follow_redirects=False).status_code in (303, 403)
 
         admin_page = owner.get("/admin").text
-        assert "friend" in admin_page and 'class="badge" title="pending requests">1<' in owner.get("/").text
+        assert "friend" in admin_page and 'class="badge">1 waiting<' in owner.get("/").text
         owner.post(f"/admin/users/{FRIEND}", data={"action": "approve"})
         assert friend.get("/").status_code == 200
         assert friend.get("/admin").status_code == 403  # approved but not admin

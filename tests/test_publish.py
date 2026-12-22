@@ -229,7 +229,8 @@ def test_hits_are_counted_per_day_and_skip_the_creators_own_page(tmp_path):
         assert hits() == 3
     app2, _ = _app(tmp_path, dev_auth_bypass=True)
     with TestClient(app2) as client:
-        assert '<td data-label="Views" title="last viewed ' in client.get("/admin").text and ">3</td>" in client.get("/admin").text
+        admin = client.get("/admin").text
+        assert '<td data-label="Views">3 <span class="muted small">· last ' in admin  # visible, not a tooltip
     row = c.execute("SELECT * FROM render_hits").fetchall()
     assert [(r["render_id"], r["hits"]) for r in row] == [(rid, 3)] and len(row[0]["day"]) == 10
     assert c.execute("SELECT last_hit_at FROM renders WHERE id = ?", (rid,)).fetchone()[0]
