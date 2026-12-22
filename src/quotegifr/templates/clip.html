@@ -51,9 +51,11 @@
     <h2>3 · Captions</h2>
     <div class="options caption-opts">
       <label class="check"><input type="checkbox" name="burn_captions" form="render-form"> Show captions</label>
-      <label>Size
-        <select name="caption_size" form="render-form"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select>
-      </label>
+      <fieldset class="size-pick" id="caption-size" aria-label="Caption text size">
+        {% for v, name in [("s", "Small"), ("m", "Medium"), ("l", "Large")] %}
+        <label class="size-{{ v }}"><input type="radio" name="caption_size" value="{{ v }}" form="render-form" aria-label="{{ name }}"><span aria-hidden="true">A</span></label>
+        {% endfor %}
+      </fieldset>
     </div>
     <details id="caption-edit">
       <summary>Edit the caption text <span class="muted">(optional)</span></summary>

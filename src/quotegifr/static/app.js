@@ -154,7 +154,7 @@ function initEditor() {
   // captions off: no size choice, and the text editors are hidden and disabled
   const captionsOn = () => form.elements.burn_captions.checked;
   function syncCaptions() {
-    form.elements.caption_size.disabled = !captionsOn();
+    $("#caption-size").disabled = !captionsOn();
     $("#caption-edit").hidden = !captionsOn();
     for (const ta of $("#captions").querySelectorAll("textarea")) ta.disabled = !captionsOn();
   }
