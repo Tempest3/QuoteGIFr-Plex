@@ -259,10 +259,6 @@ table.users { width: 100%; border-collapse: collapse; }
   background: var(--card); color: var(--fg); font-weight: 400; border-radius: 4px; }
 .pick .t { color: var(--muted); font-variant-numeric: tabular-nums; }
 .pick .row { display: block; }
-.line.selected .pick { background: #3a3119; outline: 1px solid var(--accent); }
-.line.selected .row:not(.in) { color: var(--muted); text-decoration: line-through; text-decoration-color: #9aa0a680; }
-.edge { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .3rem 0 .3rem 5.5rem; font-size: .85rem; }
-.edge .muted { font-size: .8rem; }
 
 .frame .shot { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; overflow: hidden; }
 .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; transition: opacity .2s; }
@@ -306,6 +302,18 @@ table.users { width: 100%; border-collapse: collapse; }
 .seg label:has(input:checked) { background: var(--accent); color: #111; font-weight: 600; }
 .seg label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 @media (pointer: coarse), (max-width: 640px) {
-  .edge { padding-left: 0; }
   .seg label { min-height: 44px; }
 }
+
+/* The line selection: one frame around the chosen rows, with a grip bar on its top and bottom edges to stretch it
+   (like resizing an event in a calendar). The frame lets taps through to the lines; only the grips take a drag. */
+.lines-wrap { position: relative; }
+.sel-box { position: absolute; z-index: 2; pointer-events: none; border: 2px solid var(--accent); border-radius: 8px;
+  background: #e5a00d1f; box-shadow: 0 0 0 1px #0006; }
+.sel-handle { position: absolute; z-index: 3; width: 64px; height: 44px; margin: 0; padding: 0; border: 0; background: none;
+  touch-action: none; cursor: ns-resize; transform: translate(-50%, -50%); }
+.sel-handle::after { content: ""; position: absolute; left: 50%; top: 50%; width: 40px; height: 10px; margin: -5px 0 0 -20px;
+  border-radius: 5px; background: var(--accent) linear-gradient(#111, #111) center / 18px 2px no-repeat; box-shadow: 0 0 0 2px var(--bg); }
+.sel-handle.dragging::after { transform: scaleX(1.15); }
+.sel-handle:focus-visible { outline: none; }
+.sel-handle:focus-visible::after { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--focus); }

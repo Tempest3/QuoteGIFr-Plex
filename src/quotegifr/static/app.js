@@ -221,15 +221,15 @@ function initEditor() {
   const singleRow = () => state.start === state.end && state.startRow === state.endRow;
 
   async function edge(action) {
-    let p;
+    let p, blocked = false;
     if (action === "add-before") {
       p = before(state.start, state.startRow);
       if (!p && await loadMore(-1)) p = before(state.start, state.startRow);
-      if (p && fits(p[0], p[1], state.end, state.endRow)) select(p[0], p[1], state.end, state.endRow);
+      if (p && fits(p[0], p[1], state.end, state.endRow)) select(p[0], p[1], state.end, state.endRow); else blocked = !!p;
     } else if (action === "add-after") {
       p = after(state.end, state.endRow);
       if (!p && await loadMore(1)) p = after(state.end, state.endRow);
-      if (p && fits(state.start, state.startRow, p[0], p[1])) select(state.start, state.startRow, p[0], p[1]);
+      if (p && fits(state.start, state.startRow, p[0], p[1])) select(state.start, state.startRow, p[0], p[1]); else blocked = !!p;
     } else if (action === "drop-first" && !singleRow()) {
       p = after(state.start, state.startRow);
       select(p[0], p[1], state.end, state.endRow);
@@ -237,11 +237,9 @@ function initEditor() {
       p = before(state.end, state.endRow);
       select(state.start, state.startRow, p[0], p[1]);
     }
-    list.querySelector(`.edge [data-edge="${action}"]:not(:disabled)`)?.focus();
+    if (blocked) barMessage(`That would go over ${maxMs / 1000} s.`);
   }
   list.addEventListener("click", (e) => {
-    const eb = e.target.closest("[data-edge]");
-    if (eb) { edge(eb.dataset.edge); return; }
     const li = e.target.closest(".line");
     if (!li || !e.target.closest(".pick")) return;
     const idx = Number(li.dataset.idx);
@@ -259,7 +257,7 @@ function initEditor() {
     li.append(b);
     return li;
   }
-  async function loadMore(dir) {
+  async function loadMore(dir, { light = false } = {}) {
     const all = rows();
     const first = Number(all[0].dataset.idx), last = Number(all.at(-1).dataset.idx);
     const [start, end] = dir < 0 ? [Math.max(0, first - 10), first - 1] : [last + 1, last + 10];
@@ -267,7 +265,7 @@ function initEditor() {
     const { lines } = await getJSON(`/api/media/${mediaKey}/lines?start=${start}&end=${end}`);
     if (dir < 0) list.prepend(...lines.map(lineEl)); else list.append(...lines.map(lineEl));
     if (!lines.length) $(`[data-action="more-${dir < 0 ? "before" : "after"}"]`, ed).hidden = true;
-    render();
+    if (light) paintSelection(); else render();
     return lines.length > 0;
   }
   $('[data-action="more-before"]', ed).addEventListener("click", () => loadMore(-1));
@@ -497,24 +495,10 @@ function initEditor() {
   }
   // Announce only once things settle, so dragging a handle doesn't read out every step.
   const announceSoon = debounce((text) => announce(text), 700);
-  function edgeBar(where) {
-    const li = el("li", { className: `edge edge-${where}` });
-    const add = where === "top" ? "add-before" : "add-after", drop = where === "top" ? "drop-first" : "drop-last";
-    const p = where === "top" ? before(state.start, state.startRow) : after(state.end, state.endRow);
-    const ok = !p || (where === "top" ? fits(p[0], p[1], state.end, state.endRow) : fits(state.start, state.startRow, p[0], p[1]));
-    const addB = el("button", { type: "button", className: "small", disabled: !ok }, where === "top" ? "＋ Add row before" : "＋ Add row after");
-    addB.dataset.edge = add;
-    li.append(addB);
-    if (!ok) li.append(el("span", { className: "muted" }, `would go over ${maxMs / 1000} s`));
-    if (!singleRow()) {
-      const dropB = el("button", { type: "button", className: "small" }, where === "top" ? "− Drop first row" : "− Drop last row");
-      dropB.dataset.edge = drop;
-      li.append(dropB);
-    }
-    return li;
-  }
-  function render({ quiet = false } = {}) {
-    for (const e of list.querySelectorAll(".edge")) e.remove();
+  // The selection in the list: chosen rows, pressed state, and the two stretch handles.
+  const wrap = $("#lines-wrap");
+  const handles = { top: $(".sel-top", wrap), bottom: $(".sel-bottom", wrap) };
+  function paintSelection() {
     for (const li of rows()) {
       const idx = Number(li.dataset.idx);
       const sel = idx >= state.start && idx <= state.end;
@@ -525,8 +509,100 @@ function initEditor() {
       li.classList.toggle("selected", sel);
       li.querySelector(".pick").setAttribute("aria-pressed", sel ? (partial ? "mixed" : "true") : "false");
     }
-    row(state.start).before(edgeBar("top"));
-    row(state.end).after(edgeBar("bottom"));
+    // the frame's edges sit on row boundaries: a whole line's edge, or the gap between two rows of one line
+    const box = wrap.getBoundingClientRect(), listBox = list.getBoundingClientRect();
+    const startLine = row(state.start).getBoundingClientRect(), endLine = row(state.end).getBoundingClientRect();
+    const top = state.startRow === 0 ? startLine.top - 2
+      : row(state.start).querySelectorAll(".row")[state.startRow].getBoundingClientRect().top - 1;
+    const bottom = state.endRow === lastRow(state.end) ? endLine.bottom + 2
+      : row(state.end).querySelectorAll(".row")[state.endRow].getBoundingClientRect().bottom + 1;
+    Object.assign($(".sel-box", wrap).style, { top: `${top - box.top}px`, height: `${bottom - top}px`,
+                                               left: `${listBox.left - box.left - 3}px`, width: `${listBox.width + 6}px` });
+    const mid = `${listBox.right - box.left - 52}px`;  // towards the right end, where text rarely reaches
+    Object.assign(handles.top.style, { left: mid, top: `${top - box.top}px` });
+    Object.assign(handles.bottom.style, { left: mid, top: `${bottom - box.top}px` });
+  }
+
+  // Dragging a handle stretches or shrinks the selection a row at a time; the list scrolls near the screen
+  // edges and loads more lines at its ends. The trim and pictures are redone once the finger lifts.
+  let drag = null;
+  const flatRows = () => rows().flatMap((li) => [...li.querySelectorAll(".row")].map((el, r) => ({ idx: Number(li.dataset.idx), row: r, el })));
+  const flatIndex = (flat, idx, r) => flat.findIndex((f) => f.idx === idx && f.row === r);
+  function applyDrag() {
+    const flat = flatRows();
+    const mids = flat.map((f) => { const b = f.el.getBoundingClientRect(); return (b.top + b.bottom) / 2; });
+    const sK = flatIndex(flat, state.start, state.startRow), eK = flatIndex(flat, state.end, state.endRow);
+    let target;
+    if (drag.edge === "top") {
+      target = mids.findIndex((m) => m > drag.y);
+      target = Math.min(target < 0 ? flat.length - 1 : target, eK);
+      let k = sK;  // step towards the target while the clip still fits
+      while (k !== target) {
+        const n = k + Math.sign(target - k);
+        if (n < k && !fits(flat[n].idx, flat[n].row, state.end, state.endRow)) { drag.blocked = true; break; }
+        k = n;
+      }
+      [state.start, state.startRow] = [flat[k].idx, flat[k].row];
+    } else {
+      target = mids.findLastIndex((m) => m < drag.y);
+      target = Math.max(target < 0 ? 0 : target, sK);
+      let k = eK;
+      while (k !== target) {
+        const n = k + Math.sign(target - k);
+        if (n > k && !fits(state.start, state.startRow, flat[n].idx, flat[n].row)) { drag.blocked = true; break; }
+        k = n;
+      }
+      [state.end, state.endRow] = [flat[k].idx, flat[k].row];
+    }
+    paintSelection();
+    const n = state.end - state.start + 1;
+    selSummary.textContent = `${n} line${n === 1 ? "" : "s"} · ${secs(defaultOut() - defaultIn())}`;
+    barMessage(drag.blocked ? `${maxMs / 1000} s max` : "");
+    // more lines when stretching past the loaded ones
+    const all = rows();
+    if (!drag.loading) {
+      if (drag.edge === "top" && drag.y < all[0].getBoundingClientRect().top + 8 && !$('[data-action="more-before"]', ed).hidden) {
+        drag.loading = loadMore(-1, { light: true }).finally(() => { if (drag) drag.loading = null; });
+      } else if (drag.edge === "bottom" && drag.y > all.at(-1).getBoundingClientRect().bottom - 8 && !$('[data-action="more-after"]', ed).hidden) {
+        drag.loading = loadMore(1, { light: true }).finally(() => { if (drag) drag.loading = null; });
+      }
+    }
+  }
+  function dragLoop() {
+    if (!drag) return;
+    const barTop = $("#action-bar").getBoundingClientRect().top;
+    if (drag.y < 70) scrollBy(0, -Math.ceil((70 - drag.y) / 6));
+    else if (drag.y > barTop - 70) scrollBy(0, Math.ceil((drag.y - barTop + 70) / 6));
+    applyDrag();
+    requestAnimationFrame(dragLoop);
+  }
+  for (const [edgeName, h] of Object.entries(handles)) {
+    h.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      h.setPointerCapture(e.pointerId);
+      drag = { edge: edgeName, y: e.clientY, before: [state.start, state.startRow, state.end, state.endRow] };
+      h.classList.add("dragging");
+      requestAnimationFrame(dragLoop);
+    });
+    h.addEventListener("pointermove", (e) => { if (drag) drag.y = e.clientY; });
+    const end = () => {
+      if (!drag) return;
+      const changed = drag.before.join() !== [state.start, state.startRow, state.end, state.endRow].join();
+      drag = null;
+      h.classList.remove("dragging");
+      barMessage("");
+      if (changed) select(state.start, state.startRow, state.end, state.endRow); else render();
+    };
+    h.addEventListener("pointerup", end);
+    h.addEventListener("pointercancel", end);
+    h.addEventListener("keydown", (e) => {
+      const map = edgeName === "top" ? { ArrowUp: "add-before", ArrowDown: "drop-first" } : { ArrowDown: "add-after", ArrowUp: "drop-last" };
+      if (map[e.key]) { e.preventDefault(); barMessage(""); edge(map[e.key]); }
+    });
+  }
+
+  function render({ quiet = false } = {}) {
+    paintSelection();
 
     // trimmer
     const [lo, hi] = bounds();

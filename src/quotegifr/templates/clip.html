@@ -13,8 +13,9 @@
 
   <section class="panel">
     <h2>1 · Pick the lines</h2>
-    <p class="hint">Tap a line to pick it. Use <strong>＋</strong> and <strong>−</strong> to add or drop rows at either end.</p>
+    <p class="hint">Tap a line to pick it. Drag the top or bottom edge of the orange frame to take in more rows, or fewer.</p>
     <button type="button" class="link more" data-action="more-before">↑ Load earlier lines</button>
+    <div class="lines-wrap" id="lines-wrap">
     <ol class="lines" id="lines" aria-label="Subtitle lines">
       {% for ln in lines %}
       <li class="line" data-idx="{{ ln.idx }}" data-start-ms="{{ ln.start_ms }}" data-end-ms="{{ ln.end_ms }}">
@@ -22,6 +23,11 @@
       </li>
       {% endfor %}
     </ol>
+    {# One frame around the chosen rows, stretched from its top or bottom edge. Arrow keys move the edges too. #}
+    <div class="sel-box" aria-hidden="true"></div>
+    <button type="button" class="sel-handle sel-top" data-handle="top" aria-label="Start of the selection. Up arrow adds the row before; down arrow drops the first row."></button>
+    <button type="button" class="sel-handle sel-bottom" data-handle="bottom" aria-label="End of the selection. Down arrow adds the row after; up arrow drops the last row."></button>
+    </div>
     <button type="button" class="link more" data-action="more-after">↓ Load later lines</button>
   </section>
 
