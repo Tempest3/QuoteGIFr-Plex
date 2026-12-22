@@ -36,6 +36,15 @@ def test_search_filters_and_prefix(conn):
     assert index.search(conn, "back", show_key=10)[0].media_key == 2
 
 
+def test_unfinished_last_word_keeps_the_phrase_tier(conn):
+    _seed(conn)
+    hits = index.search(conn, "hasta la v", media_key=1, prefix=True)
+    assert hits and not hits[0].loose
+    assert index.to_fts_query('back "i\'ll be"', prefix=True) == '"i\'ll be" "back"'  # only a word at the end
+    assert index.search(conn, "back", show_key=10, season=2) == []
+    assert index.search(conn, "back", media_key=999) == []
+
+
 def test_reindex_replaces_and_updates_fts(conn):
     _seed(conn)
     index.replace_lines(conn, 1, [subs.Line(0, 0, 500, "Totally new line")])

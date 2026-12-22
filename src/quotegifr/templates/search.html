@@ -5,7 +5,7 @@
 {#- Home: pick a movie or show first (quotes are always searched inside one). -#}
 <h1 class="visually-hidden">QuoteGIFr: find a movie or show</h1>
 {% if first_visit %}<p class="intro">Find a line from any movie or show, make a GIF of it, and paste it into a chat.</p>{% endif %}
-{% if pending_q %}<p class="notice">Pick a movie or show first; your search “{{ pending_q }}” is kept.</p>{% endif %}
+{% if no_title %}<p class="notice">Pick a movie or show first, then search it for a quote.</p>{% endif %}
 {% else %}
 <h1 class="visually-hidden">Search {{ scope_info.parts[0] }}</h1>
 <form class="search" method="get" action="/" id="search-form" data-remember-search="{{ 'yes' if q or (browse and browse.kind == 'transcript') else '' }}">
@@ -16,7 +16,7 @@
 
   <div class="scope" id="scope">
     {#- The chosen title as a chip: show › season › episode (levels above the current one are links), and ✕
-        back to the titles (with the filter that was typed, restored by app.js). -#}
+        back to the titles (on the tab that was open, by app.js). -#}
     <span class="chip">
       <span class="crumbs">
         {% for p in scope_info.parts %}
@@ -37,11 +37,12 @@
   </div>
 
   <div class="query">
-    <input type="search" name="q" value="{{ q }}" placeholder="Search {{ scope_info.parts[-1] if scope.episode else scope_info.parts[0] }} for a quote…" aria-label="Quote to search for" data-role="quote" required maxlength="200">
-    <button type="submit">Search</button>
+    <input type="search" name="q" value="{{ q }}" placeholder="Search {{ scope_info.parts[-1] if scope.episode else scope_info.parts[0] }} for a quote…" aria-label="Quote to search for" data-role="quote" maxlength="200" autocomplete="off" enterkeyhint="search">
   </div>
   <p class="hint">Use "double quotes" for an exact phrase.</p>
 </form>
+{#- Everything below the box; app.js swaps this part as the quote is typed. -#}
+<div id="results">
 {% endif %}
 
 {% if scope_info and not scope_info.searchable %}
@@ -96,4 +97,5 @@
 {% endif %}
 
 {% if browse %}{% include "_browse.html" %}{% endif %}
+{% if not scope.is_empty() %}</div>{% endif %}
 {% endblock %}

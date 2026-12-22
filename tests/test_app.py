@@ -61,11 +61,14 @@ def test_search_scopes(tmp_path):
         # episode without season is ignored; bogus show falls back to everything
         assert keys(q="indeed", show=100, episode=12) == [10, 11, 12]
         assert keys(q="indeed", show=999) == []  # an unknown title goes back to the titles
-        # A quote with no title (an old link) is kept and carried into the title picked next.
+        assert keys(q="vis", movie=1) == [1] == keys(q="hasta la v", movie=1)  # searched while typing
+        # A quote with no title (an old link) only gets a note; no box ever starts with old text.
         home = client.get("/", params={"q": "the way"}).text
-        assert "Pick a movie or show first" in home and 'href="/?movie=1&amp;q=the%20way"' in home
+        assert "Pick a movie or show first" in home and "the way" not in home
         assert 'data-role="find"' in home and 'name="q"' not in home  # one box: find a title
+        assert "zzz" not in client.get("/", params={"find": "zzz"}).text
         page = client.get("/", params={"q": "the", "movie": 1}).text
+        assert ">Search</button>" not in page and 'id="results"' in page
         assert "too common" not in page and "Search Robot Movie" in page
 
 
@@ -333,10 +336,10 @@ def test_filmstrip(tmp_path, sample_video):
     with TestClient(app) as client:
         r = client.get("/api/media/1/strip", params={"start": 1000, "n": 8})
         assert r.status_code == 200 and r.content[:2] == b"\xff\xd8"
-        assert (s.thumbs_dir / "1" / f"strip_1000_8{render.LOOK}.jpg").exists()
+        assert (s.thumbs_dir / "1" / f"strip_1000_8_{render.STRIP_WIDTH}{render.LOOK}.jpg").exists()
         assert client.get("/api/media/1/strip", params={"start": 1100, "n": 8}).status_code == 422
         assert client.get("/api/media/1/strip", params={"start": 0, "n": 999}).status_code == 422
-    w = render.probe(s.thumbs_dir / "1" / f"strip_1000_8{render.LOOK}.jpg").width
+    w = render.probe(s.thumbs_dir / "1" / f"strip_1000_8_{render.STRIP_WIDTH}{render.LOOK}.jpg").width
     assert w == 8 * render.STRIP_WIDTH
 
 

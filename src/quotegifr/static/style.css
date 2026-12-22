@@ -48,6 +48,8 @@ input[type=search], select {
 .kind { font-size: .7rem; text-transform: uppercase; color: #111; background: var(--muted); border-radius: 3px; padding: .1rem .3rem; align-self: center; }
 .query { display: flex; gap: .5rem; }
 .query input { flex: 1; font-size: 1.1rem; }
+#results { transition: opacity .15s; }
+#results[aria-busy="true"] { opacity: .55; transition-delay: .3s; } /* only when a search is slow */
 
 .hits { display: grid; gap: 1rem; }
 .hit-group h2 { font-size: .9rem; font-weight: 600; color: var(--muted); margin: 0 0 .35rem; }

@@ -338,19 +338,20 @@ async def thumbnail(src: Path, t_ms: int, width: int, out: Path, timeout_s: int 
 
 
 STRIP_STEP_MS = 250   # one filmstrip thumbnail every quarter second
-STRIP_WIDTH = 96      # thumbnail width in the strip
+STRIP_WIDTH = 400     # thumbnail width: they fill the big pictures during a drag, so they must be sharp
+STRIP_COLS = 8        # laid out in rows of 8 (one long row would be too wide for some browsers to decode)
 
 
 async def filmstrip(src: Path, start_ms: int, count: int, out: Path, timeout_s: int = 30,
                     accel: Accel = SOFTWARE) -> None:
-    """`count` small frames from start_ms, one every STRIP_STEP_MS, side by side in one JPEG. The editor's trimmer
+    """`count` small frames from start_ms, one every STRIP_STEP_MS, in rows of STRIP_COLS in one JPEG. The editor's trimmer
     shows them while a handle is dragged, so dragging needs no requests."""
     info = await asyncio.to_thread(probe, src)
     tmp = out.with_suffix(".part.jpg")
 
     def cmd(a: Accel) -> list[str]:
         chain = video_filters(info, STRIP_WIDTH, None, None, None, a)
-        chain = [f"fps={1000 // STRIP_STEP_MS}:round=down", *chain, f"tile={count}x1"]
+        chain = [f"fps={1000 // STRIP_STEP_MS}:round=down", *chain, f"tile={STRIP_COLS}x{-(-count // STRIP_COLS)}"]
         return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *a.input_args(),
                 "-ss", f"{start_ms / 1000:.3f}", "-t", f"{count * STRIP_STEP_MS / 1000:.3f}", "-i", str(src),
                 "-map", "0:V:0", "-vf", ",".join(chain), "-frames:v", "1", "-q:v", "5", str(tmp)]

@@ -3,9 +3,8 @@
 <section class="browse" id="browse">
 {% if b.kind == "titles" %}
   {#- Both grids are here; the filter searches them together (app.js). Without text, the tabs pick one. -#}
-  {%- set carry = ("&q=" ~ (pending_q | urlencode)) if pending_q else "" %}
   <div class="browse-bar">
-    <input type="search" class="find" data-role="find" value="{{ find }}" placeholder="Find a movie or show" aria-label="Find a movie or show" autocomplete="off" enterkeyhint="search">
+    <input type="search" class="find" data-role="find" placeholder="Find a movie or show" aria-label="Find a movie or show" autocomplete="off" enterkeyhint="search">
     <nav class="tabs" data-role="tabs">
       {#- Only the kinds this user has; a single one is a heading, not a button. #}
       {%- for t in tabs %}
@@ -24,7 +23,7 @@
     <ul class="grid posters">
       {% for it in g.entries %}
       <li data-title="{{ it.title }}{% if it.original_title and it.original_title != it.title %}|{{ it.original_title }}{% endif %}" class="{{ '' if it.searchable else 'no-subs' }}">
-        <a href="/?{{ 'movie' if g.kind == 'movies' else 'show' }}={{ it.key }}{{ carry }}">
+        <a href="/?{{ 'movie' if g.kind == 'movies' else 'show' }}={{ it.key }}">
           <img src="/art/{{ it.key }}/poster.jpg" alt="" loading="{{ 'eager' if loop.index <= 18 and g.kind == tab else 'lazy' }}" decoding="async" width="200" height="300">
           <span class="cap">{{ it.title }}</span>
           <span class="sub">{% if g.kind == "movies" %}{{ it.year or "" }}{% else %}{{ it.seasons }} season{{ "s" if it.seasons != 1 }}{% endif %}{% if not it.searchable %} · no subtitles{% endif %}</span>

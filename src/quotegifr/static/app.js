@@ -12,6 +12,60 @@ const el = (tag, props = {}, text) => { const e = Object.assign(document.createE
 // Screen-reader announcements through the page's one polite live region (base.html).
 const announce = (text) => { const r = $("#sr-status"); if (r) { r.textContent = ""; setTimeout(() => { r.textContent = text; }, 50); } };
 
+// ---- search page: quotes are searched as they are typed
+// Fetches the same page a plain form submit would load and swaps the part below the box. One request at a time:
+// anything typed meanwhile is searched when it returns, so a slow search never piles up on the server.
+function initQuote() {
+  const form = $("#search-form"), results = $("#results");
+  if (!form || !results) return;
+  const input = form.elements.q;
+  const wanted = () => { const q = input.value.trim(); return q.length < 2 ? "" : q; };
+  let shown = input.value.trim(), busy = false, toFirst = false;
+
+  function focusFirst() {  // Enter: put the phone keyboard away and move to the first line found
+    toFirst = false;
+    const first = $(".hit", results);
+    if (first) { input.blur(); first.focus(); }
+  }
+  async function run() {
+    const q = wanted();
+    if (busy) return;
+    if (q === shown) { if (toFirst) focusFirst(); return; }
+    busy = true;
+    results.setAttribute("aria-busy", "true");
+    const params = new URLSearchParams();
+    for (const k of ["movie", "show", "season", "episode"]) if (form.elements[k].value) params.set(k, form.elements[k].value);
+    if (q) params.set("q", q);
+    const url = "/?" + params;
+    try {
+      const r = await fetch(url, { headers: { Accept: "text/html" } });
+      if (r.redirected) { location.href = url; return; }  // signed out meanwhile
+      if (!r.ok) throw new Error(r.statusText);
+      const page = new DOMParser().parseFromString(await r.text(), "text/html");
+      const fresh = $("#results", page);
+      if (!fresh) { location.href = url; return; }  // the title is gone
+      results.replaceChildren(...fresh.childNodes);
+      document.title = page.title;
+      shown = q;
+      history.replaceState(history.state, "", url);
+      sessionStorage.setItem("qgf:lastSearch", url);
+      const n = results.querySelectorAll(".hit").length;
+      if (q) announce(n ? `${n}${$(".pager a", results) ? " or more" : ""} line${n === 1 ? "" : "s"} found` : "No lines found");
+    } catch {
+      shown = null;  // so the same text can be tried again
+      toFirst = false;
+      results.replaceChildren(el("p", { className: "notice" }, "The search didn't go through. Press Enter to try again."));
+    } finally {
+      busy = false;
+      results.removeAttribute("aria-busy");
+    }
+    if (wanted() !== q) run();
+    else if (toFirst) focusFirst();
+  }
+  input.addEventListener("input", debounce(run, 250));
+  form.addEventListener("submit", (e) => { e.preventDefault(); toFirst = true; run(); });
+}
+
 // ---- search page: scope picker -------------------------------------------
 function goScope(scope) {
   const form = $("#search-form");
@@ -27,7 +81,7 @@ function initScope() {
   if (!form) return;
   const cur = { show: form.elements.show.value, season: form.elements.season.value, episode: form.elements.episode.value };
 
-  // ✕ on the title chip goes back to the titles as they were left (filter and tab), like the Back button.
+  // ✕ on the title chip goes back to the titles, on the tab that was open.
   const toTitles = $('[data-role="to-titles"]', form);
   const home = sessionStorage.getItem("qgf:titles");
   if (toTitles && home) toTitles.href = home;
@@ -109,7 +163,7 @@ function styleCaption(ov, shot, sizeName, outWidth) {
   const outline = Math.max(1.5, px / 14);  // per side
   Object.assign(ov.style, { fontSize: `${px * ASS_EM * k}px`, lineHeight: `${px * k}px`, webkitTextStroke: `${2 * outline * k}px #000` });
 }
-const STRIP_STEP = 250, STRIP_W = 96, STRIP_MAX = 120;
+const STRIP_STEP = 250, STRIP_W = 400, STRIP_COLS = 8, STRIP_MAX = 120; // as in render.py
 
 function initEditor() {
   const ed = $("#editor");
@@ -297,9 +351,9 @@ function initEditor() {
       setTrim(which, v, { frames: false });
       showScrub(which);
     });
-    r.addEventListener("change", () => { dragging = null; hideScrub(which); loadFrames(which); });
+    r.addEventListener("change", () => { dragging = null; loadFrames(which); });
   }
-  addEventListener("pointerup", () => { if (dragging) { const w = dragging; dragging = null; hideScrub(w); } });
+  addEventListener("pointerup", () => { if (dragging) { const w = dragging; dragging = null; if (!$(".scrub", figs[w]).hidden) loadFrames(w); } });
   for (const radio of document.querySelectorAll('[name="fine-which"]')) radio.addEventListener("change", () => setActive(radio.value));
   for (const b of ed.querySelectorAll(".fine [data-nudge]")) {
     b.addEventListener("click", () => setTrim(state.active, (state.active === "in" ? state.inMs : state.outMs) + Number(b.dataset.nudge)));
@@ -313,19 +367,19 @@ function initEditor() {
     const [lo, hi] = bounds();
     const start = Math.floor(lo / STRIP_STEP) * STRIP_STEP;
     const n = Math.max(1, Math.min(STRIP_MAX, Math.ceil((hi - start) / STRIP_STEP)));
-    const url = `/api/media/${mediaKey}/strip?start=${start}&n=${n}`;
+    const url = `/api/media/${mediaKey}/strip?start=${start}&n=${n}&w=${STRIP_W}`;
     if (sprite?.url === url) return;
     const img = new Image();
-    img.onload = () => { sprite = { url, start, n, h: img.naturalHeight * (n * STRIP_W) / img.naturalWidth }; paintStrip(); };
+    img.onload = () => { const rows = Math.ceil(n / STRIP_COLS); sprite = { url, start, n, rows, h: img.naturalHeight / rows }; paintStrip(); };
     img.onerror = () => { sprite = null; paintStrip(); };
     img.src = url;
   }, 300);
   // background settings that show sprite frame k in a box of width w and height h (cover, centred)
   function spriteBg(k, w, h) {
     const s = Math.max(w / STRIP_W, h / sprite.h);
-    const fw = STRIP_W * s;
-    return { backgroundImage: `url("${sprite.url}")`, backgroundSize: `${sprite.n * fw}px ${sprite.h * s}px`,
-             backgroundPosition: `${-(k * fw) + (w - fw) / 2}px ${(h - sprite.h * s) / 2}px` };
+    const fw = STRIP_W * s, fh = sprite.h * s;
+    return { backgroundImage: `url("${sprite.url}")`, backgroundSize: `${STRIP_COLS * fw}px ${sprite.rows * fh}px`,
+             backgroundPosition: `${-(k % STRIP_COLS) * fw + (w - fw) / 2}px ${-Math.floor(k / STRIP_COLS) * fh + (h - fh) / 2}px` };
   }
   const frameAt = (t) => Math.max(0, Math.min(sprite.n - 1, Math.round((t - sprite.start) / STRIP_STEP)));
   function paintStrip() {
@@ -333,7 +387,7 @@ function initEditor() {
     if (!sprite) return;
     const [lo, hi] = bounds();
     const W = strip.clientWidth - THUMB, H = strip.clientHeight;
-    const count = Math.max(1, Math.round(W / 44));
+    const count = Math.max(5, Math.round(W / (H * STRIP_W / sprite.h)));  // whole frames where they fit
     for (let i = 0; i < count; i++) {
       const t = lo + (hi - lo) * (i + 0.5) / count;
       const c = el("div", { className: "cell" });
@@ -362,7 +416,7 @@ function initEditor() {
     img.classList.add("loading");
     img.classList.remove("failed");
     cap.textContent = cap.dataset.label;
-    fetch(`/api/media/${mediaKey}/frame?t=${t}&w=320`, { signal: ctl.signal })
+    fetch(`/api/media/${mediaKey}/frame?t=${t}&w=640`, { signal: ctl.signal })
       .then(async (r) => {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
         const old = img.src;
@@ -380,7 +434,7 @@ function initEditor() {
     frameImgs[w].addEventListener("load", () => {
       const img = frameImgs[w];
       if (img.naturalWidth) $(".shot", figs[w]).style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
-      hideScrub(w);
+      if (dragging !== w) hideScrub(w);  // the still stays up until the exact frame is here
       paintOverlay(w);
     });
   }
@@ -420,7 +474,7 @@ function initEditor() {
     const t = Math.round((a + b) / 2 / 10) * 10;
     capCtl?.abort();
     const ctl = (capCtl = new AbortController());
-    fetch(`/api/media/${mediaKey}/frame?t=${t}&w=320`, { signal: ctl.signal })
+    fetch(`/api/media/${mediaKey}/frame?t=${t}&w=640`, { signal: ctl.signal })
       .then(async (r) => { if (!r.ok) throw new Error(r.statusText); const old = capImg.src; capImg.src = URL.createObjectURL(await r.blob()); if (old.startsWith("blob:")) URL.revokeObjectURL(old); })
       .catch(() => {});
   }, 400);
@@ -796,11 +850,11 @@ function initNav() {
   if (back && last) { back.href = last; back.hidden = false; }
 }
 
-document.addEventListener("DOMContentLoaded", () => { initNav(); initScope(); initEditor(); initResult(); });
+document.addEventListener("DOMContentLoaded", () => { initNav(); initScope(); initQuote(); initEditor(); initResult(); });
 
 // Home page: one box filters the movie and show posters as you type (the start of any word in the title or
 // original title, ignoring accents and punctuation). With text in it, both kinds show in labelled sections;
-// empty, the tabs pick one. The filter is kept in the address, so Back and the title chip's ✕ return to it.
+// empty, the tabs pick one. The box always starts empty: coming back to old text hid most of the titles.
 // Nothing opens by itself: Enter only puts the keyboard away and moves to the first poster.
 const normTitle = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
   .replace(/['’`]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9|]+/g, " ").trim();
@@ -824,12 +878,12 @@ function initTitles() {
   const items = groups.map((g) => [...g.querySelectorAll("li")].map((li) => ({ li, t: normTitle(li.dataset.title || "") })));
   const remember = () => {
     const params = new URLSearchParams(location.search);
-    input.value.trim() ? params.set("find", input.value.trim()) : params.delete("find");
+    params.delete("find");  // old links
+    params.delete("q");
     const url = "/" + (params.toString() ? "?" + params : "");
     history.replaceState(history.state, "", url);
     sessionStorage.setItem("qgf:titles", url);
   };
-  const saveLater = debounce(remember, 300);
   function apply() {
     const q = normTitle(input.value);
     let total = 0;
@@ -849,7 +903,6 @@ function initTitles() {
   }
   input.addEventListener("input", () => {
     const n = apply();
-    saveLater();
     if (input.value.trim()) announce(n ? `${n} match${n === 1 ? "" : "es"}` : "Nothing matches");
   });
   input.addEventListener("keydown", (e) => {
@@ -857,7 +910,6 @@ function initTitles() {
     e.preventDefault();
     const first = groups.flatMap((g) => g.hidden ? [] : [...g.querySelectorAll("li:not([hidden]) a")])
       .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
-    remember();
     if (first) { input.blur(); first.focus(); }
   });
   // Arrow keys move between posters, by position on screen (rows wrap with the window width).
@@ -880,9 +932,9 @@ function initTitles() {
     }
     if (next) { e.preventDefault(); next.focus(); next.scrollIntoView({ block: "nearest" }); }
   });
-  // Opening a title from the grid: remember this view for the ✕ on its chip.
-  document.addEventListener("click", (e) => { if (e.target.closest(".title-group a, [data-role=tabs] a")) remember(); });
-  if (input.value) apply();
+  if (input.value) apply();  // typed before this script ran
+  // Back can bring the page out of the browser's memory with the old text still in the box.
+  addEventListener("pageshow", (e) => { if (e.persisted && input.value) { input.value = ""; apply(); } });
   remember();
 }
 document.addEventListener("DOMContentLoaded", initTitles);

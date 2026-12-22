@@ -36,7 +36,7 @@ def to_fts_query(user_query: str, prefix: bool = False) -> str | None:
     """Turn free text into a safe FTS5 query.
 
     "quoted parts" become phrases; other words are ANDed. With prefix=True
-    (search-as-you-type) the last bare word also matches as a prefix.
+    (search-as-you-type) a bare word at the very end also matches as a prefix.
     """
     phrases = [p.strip() for p in _PHRASE.findall(user_query) if p.strip()]
     rest = _PHRASE.sub(" ", user_query)
@@ -45,7 +45,7 @@ def to_fts_query(user_query: str, prefix: bool = False) -> str | None:
     terms = [_quote(p) for p in phrases]
     for i, w in enumerate(words):
         term = _quote(w)
-        if prefix and i == len(words) - 1 and len(w) >= 3:
+        if prefix and i == len(words) - 1 and _ends_in_word(user_query):
             term += "*"
         terms.append(term)
     return " ".join(terms) or None
@@ -64,6 +64,10 @@ def too_broad(user_query: str) -> bool:
         return False
     words = [w.strip("'").lower() for w in _WORD.findall(user_query)]
     return bool(words) and all(w in STOPWORDS for w in words)
+
+
+def _ends_in_word(user_query: str) -> bool:
+    return not user_query.rstrip().endswith('"')
 
 
 def _quote(s: str) -> str:
@@ -112,7 +116,7 @@ def search(
     # Relevance tiers instead of raw bm25 (whose tiny differences mostly reward short lines):
     #   0 = the query's words appear as one contiguous phrase, 1 = all words, anywhere.
     # Within a tier, results are in natural order: title, season, episode, timestamp.
-    phrase = phrase_query(query)
+    phrase = phrase_query(query, prefix=prefix)
     tiered = bool(phrase and phrase != fts)
     where = ["sub_fts MATCH ?"]
     args: list = [fts]
@@ -125,11 +129,23 @@ def search(
         ok, a = access.clause("m")
         where.append(ok)
         args += a
+    # Only read this title's stretch of the index. Without it every search walks the whole library's matches
+    # first, which is too slow to do on each keystroke. (Rows outside the title are still filtered by `where`.)
+    span, span_args = "", []
+    if media_key is not None or show_key is not None:
+        keys = [(c, v) for c, v in (("rating_key", media_key), ("show_key", show_key), ("season", season)) if v is not None]
+        lo, hi = conn.execute(
+            "SELECT MIN(id), MAX(id) FROM sub_lines WHERE media_key IN"
+            f" (SELECT rating_key FROM media WHERE {' AND '.join(f'{c} = ?' for c, _ in keys)})",
+            [v for _, v in keys]).fetchone()
+        if lo is None:
+            return []
+        span, span_args = " AND sub_fts.rowid BETWEEN ? AND ?", [lo, hi]
     # The phrase set is materialized separately: referencing sub_fts twice in one
     # query block made SQLite drop matching rows.
     sql = f"""
         WITH phrase(id) AS MATERIALIZED (
-            SELECT rowid FROM sub_fts WHERE {"sub_fts MATCH ?" if tiered else "0"}
+            SELECT rowid FROM sub_fts WHERE {"sub_fts MATCH ?" + span if tiered else "0"}
         )
         SELECT l.media_key, l.idx, l.start_ms, l.end_ms, l.text,
                snippet(sub_fts, 0, '{HL_OPEN}', '{HL_CLOSE}', '…', 16) AS snippet,
@@ -139,20 +155,23 @@ def search(
         JOIN sub_lines l ON l.id = sub_fts.rowid
         JOIN media m ON m.rating_key = l.media_key
         LEFT JOIN phrase p ON p.id = l.id
-        WHERE {' AND '.join(where)}
+        WHERE {' AND '.join(where)}{span}
         ORDER BY p.id IS NULL, COALESCE(m.show_title, m.title) COLLATE NOCASE, m.year, m.show_key,
                  m.season, m.episode, l.start_ms
         LIMIT ? OFFSET ?
     """
-    tier_args = [phrase] if tiered else []
-    return [Hit(**dict(r)) for r in conn.execute(sql, [*tier_args, *args, limit, offset])]
+    tier_args = [phrase, *span_args] if tiered else []
+    return [Hit(**dict(r)) for r in conn.execute(sql, [*tier_args, *args, *span_args, limit, offset])]
 
 
-def phrase_query(user_query: str) -> str | None:
-    """All of the query's words, in order, as a single FTS5 phrase (quotes ignored)."""
+def phrase_query(user_query: str, prefix: bool = False) -> str | None:
+    """All of the query's words, in order, as a single FTS5 phrase (quotes ignored).
+    With prefix=True an unfinished last word still counts as part of the phrase."""
     words = [w.strip("'") for w in _WORD.findall(user_query.replace('"', " "))]
     words = [w for w in words if w]
-    return _quote(" ".join(words)) if len(words) > 1 else None
+    if len(words) < 2:
+        return None
+    return _quote(" ".join(words)) + ("*" if prefix and _ends_in_word(user_query) else "")
 
 
 def context(conn: sqlite3.Connection, media_key: int, idx: int, before: int = 5, after: int = 5) -> list[Line]:

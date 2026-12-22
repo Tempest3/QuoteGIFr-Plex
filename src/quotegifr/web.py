@@ -69,7 +69,6 @@ def search_page(
     page: int = Query(1, ge=1, le=100),
     tab: str | None = Query(None, pattern="^(movies|shows)$"),
     full: bool = False,
-    find: str = "",
     reread: str = Query("", pattern=r"^(\d+,\d+,\d+)?$"),
     conn: sqlite3.Connection = Depends(get_db),
     user: dict = Depends(require_user),
@@ -88,13 +87,13 @@ def search_page(
         scope = catalog.Scope()  # stale/invalid (or not shared) keys: fall back to everything
     hits: list[index.Hit] = []
     q = q.strip()[:200]
-    # Quotes are always searched inside a chosen movie or show. A quote with no title (an old link)
-    # is kept and carried into whichever title is picked next.
-    pending_q = q if scope.is_empty() else ""
-    if pending_q:
+    # Quotes are always searched inside a chosen movie or show; a quote with no title (an old link) is dropped.
+    no_title = bool(q) and scope.is_empty()
+    if no_title:
         q = ""
     if q:
-        hits = index.search(conn, q, limit=PAGE + 1, offset=(page - 1) * PAGE, access=acc, **scope.search_kwargs())
+        hits = index.search(conn, q, limit=PAGE + 1, offset=(page - 1) * PAGE, access=acc, prefix=True,
+                            **scope.search_kwargs())
     more = len(hits) > PAGE
     # Only offer Movies / TV shows if this user has something there; open on one they do have.
     tabs = catalog.browse_tabs(conn, acc)
@@ -103,7 +102,7 @@ def search_page(
     browse = None if q else _browse(conn, scope, tab, full, acc)
     return _templates(request).TemplateResponse(request, "search.html", {
         "q": q, "scope": scope, "scope_info": scope_info, "hits": hits[:PAGE], "page": page, "more": more,
-        "browse": browse, "tab": tab, "tabs": tabs, "pending_q": pending_q, "find": find.strip()[:100],
+        "browse": browse, "tab": tab, "tabs": tabs, "no_title": no_title,
         "reread": [int(x) for x in reread.split(",")] if reread and user.get("is_admin") else None,
         "first_visit": conn.execute("SELECT 1 FROM renders WHERE user_id IS ? LIMIT 1", (user.get("plex_id"),)).fetchone() is None,
     })
@@ -325,7 +324,7 @@ def api_lines(media_key: int, start: int = Query(ge=0), end: int = Query(ge=0),
                        "rows": subs.split_rows(ln.text)} for ln in lines]}
 
 
-FRAME_WIDTHS = (160, 320)
+FRAME_WIDTHS = (320, 640)
 STRIP_MAX_FRAMES = 120  # 30 s at one frame per 250 ms: the trim window around a full 10 s selection fits
 _video_notes: dict[tuple[int, int | None], str | None] = {}  # (media_key, file_size) -> warning
 
@@ -366,7 +365,7 @@ async def api_strip(media_key: int, request: Request, start: int = Query(ge=0), 
     if start % render.STRIP_STEP_MS:
         raise HTTPException(422, f"start must be a multiple of {render.STRIP_STEP_MS} ms")
     await asyncio.to_thread(_visible_media_in_thread, settings, user, media_key)
-    out = settings.thumbs_dir / str(media_key) / f"strip_{start}_{n}{render.LOOK}.jpg"
+    out = settings.thumbs_dir / str(media_key) / f"strip_{start}_{n}_{render.STRIP_WIDTH}{render.LOOK}.jpg"
     if not out.exists():
         limit_interactive(request, user)
         def lookup():
