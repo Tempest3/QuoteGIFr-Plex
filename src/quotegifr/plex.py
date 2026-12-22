@@ -102,6 +102,7 @@ class Item:
     duration_ms: int | None
     updated_at: int | None
     streams: list[dict]
+    original_title: str | None = None
 
     @classmethod
     def from_metadata(cls, md: dict, library_id: int | None = None) -> "Item":
@@ -124,6 +125,7 @@ class Item:
             duration_ms=_int(md.get("duration") or part.get("duration")),
             updated_at=_int(md.get("updatedAt")),
             streams=part.get("Stream") or [],
+            original_title=(md.get("originalTitle") or None) if kind == "movie" else None,
         )
 
 

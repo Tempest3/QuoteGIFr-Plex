@@ -181,6 +181,7 @@ def _upsert(conn: sqlite3.Connection, item: Item, langs: list[str], existed: boo
     playable = 0 if problem else 1
     cols = dict(
         kind=item.kind, library_id=item.library_id, title=item.title, year=item.year,
+        original_title=item.original_title,
         show_key=item.show_key, show_title=item.show_title, season_key=item.season_key,
         season=item.season, episode=item.episode,
         file_path=item.file_path, file_size=item.file_size, duration_ms=item.duration_ms,

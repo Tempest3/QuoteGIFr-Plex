@@ -27,50 +27,12 @@ function initScope() {
   if (!form) return;
   const cur = { show: form.elements.show.value, season: form.elements.season.value, episode: form.elements.episode.value };
 
-  $('[data-action="clear-scope"]', form)?.addEventListener("click", () => goScope({}));
-
-  const picker = $('[data-role="title-picker"]', form);
-  const list = $('[data-role="suggestions"]', form);
-  if (picker) {
-    let active = -1;
-    const render = (results) => {
-      list.replaceChildren();
-      active = -1;
-      for (const r of results) {
-        const li = el("li", { tabIndex: -1 });
-        li.append(el("span", { className: "kind" }, r.kind === "show" ? "TV" : "Movie"));
-        li.append(el("span", {}, r.title + (r.year ? ` (${r.year})` : "")));
-        if (!r.searchable) li.append(el("span", { className: "muted" }, " · no subtitles"));
-        li.addEventListener("mousedown", (e) => { e.preventDefault(); choose(r); });
-        list.append(li);
-      }
-      list.hidden = results.length === 0;
-    };
-    const choose = (r) => goScope(r.kind === "show" ? { show: r.key } : { movie: r.key });
-    const lookup = debounce(async () => {
-      const q = picker.value.trim();
-      if (q.length < 2) return render([]);
-      try { const data = await getJSON("/api/titles?q=" + encodeURIComponent(q)); picker._results = data.results; render(data.results); }
-      catch { render([]); }
-    }, 200);
-    picker.addEventListener("input", lookup);
-    picker.addEventListener("blur", () => setTimeout(() => (list.hidden = true), 100));
-    picker.addEventListener("keydown", (e) => {
-      const items = [...list.children];
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        if (!items.length) return;
-        active = (active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-        items.forEach((li, i) => li.classList.toggle("active", i === active));
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        const r = picker._results?.[active >= 0 ? active : 0];
-        if (r) choose(r);
-      } else if (e.key === "Escape") {
-        list.hidden = true;
-      }
-    });
-  }
+  // ✕ on the title chip goes back to the titles as they were left (filter and tab), like the Back button.
+  const toTitles = $('[data-role="to-titles"]', form);
+  const home = sessionStorage.getItem("qgf:titles");
+  if (toTitles && home) toTitles.href = home;
+  // Ready to type a quote on computers; on phones the keyboard would cover the season and episode tiles.
+  if (matchMedia("(pointer: fine)").matches && !form.elements.q.value) form.elements.q.focus();
 
   const seasonSel = $('[data-role="season"]', form);
   const episodeSel = $('[data-role="episode"]', form);
@@ -135,6 +97,18 @@ function rowTimes(start, end, rows) {
 }
 // Caption size as (share of width, cap as share of height). Kept in step with subs.CAPTION_SIZES.
 const CAPTION_SIZES = { s: [0.064, 0.13], m: [0.076, 0.16], l: [0.09, 0.19] };
+// libass (which burns the captions in) sizes a font by its full height, ascent + descent (Anton's OS/2 win
+// metrics: 2876 + 674 units), where CSS sizes it by the em (2048 units). So the same number draws Anton about
+// 0.58× as large in the clip; lines are spaced by that full height. Measured against a real render.
+const ASS_EM = 2048 / (2876 + 674);
+function styleCaption(ov, shot, sizeName, outWidth) {
+  // Work in the clip's own pixels (subs.caption_px, subs.build_clip_ass), then scale to the picture on screen.
+  const [fw, fh] = CAPTION_SIZES[sizeName] || CAPTION_SIZES.m;
+  const w = Number(outWidth) || 480, h = w * shot.clientHeight / Math.max(1, shot.clientWidth), k = shot.clientWidth / w;
+  const px = Math.max(14, Math.min(Math.round(w * fw), Math.round(h * fh)));
+  const outline = Math.max(1.5, px / 14);  // per side
+  Object.assign(ov.style, { fontSize: `${px * ASS_EM * k}px`, lineHeight: `${px * k}px`, webkitTextStroke: `${2 * outline * k}px #000` });
+}
 const STRIP_STEP = 250, STRIP_W = 96, STRIP_MAX = 120;
 
 function initEditor() {
@@ -212,6 +186,7 @@ function initEditor() {
   }
   form.elements.burn_captions.addEventListener("change", syncCaptions);
   for (const r of $("#caption-size").querySelectorAll("input")) r.addEventListener("change", paintOverlays);
+  form.elements.width.addEventListener("change", () => paintOverlays());  // the 14 px floor is in clip pixels
 
   // ---- picking: a tap picks one whole line; ＋ / − add or drop one row at either end
   function select(start, startRow, end, endRow) {
@@ -428,9 +403,7 @@ function initEditor() {
     ov.textContent = text;
     ov.hidden = !text;
     if (!text) return;
-    const [fw, fh] = CAPTION_SIZES[form.elements.caption_size.value] || CAPTION_SIZES.m;
-    const size = Math.min(shot.clientWidth * fw, shot.clientHeight * fh);
-    Object.assign(ov.style, { fontSize: `${size}px`, webkitTextStroke: `${Math.max(1, size / 7)}px #000` });
+    styleCaption(ov, shot, form.elements.caption_size.value, form.elements.width.value);
   }
   function paintOverlays() { paintOverlay("in"); paintOverlay("out"); paintCapPreview(); }
   // Step 3's preview: one frame from the middle of the first chosen row, with its caption at the chosen size.
@@ -439,9 +412,7 @@ function initEditor() {
     const shot = $(".shot", capFig), ov = $(".cap-ov", shot);
     const text = captionText(state.start).trim();
     ov.textContent = text; ov.hidden = !text;
-    const [fw, fh] = CAPTION_SIZES[form.elements.caption_size.value] || CAPTION_SIZES.m;
-    const size = Math.min(shot.clientWidth * fw, shot.clientHeight * fh);
-    Object.assign(ov.style, { fontSize: `${size}px`, webkitTextStroke: `${Math.max(1, size / 7)}px #000` });
+    styleCaption(ov, shot, form.elements.caption_size.value, form.elements.width.value);
   }
   let capCtl = null;
   const loadCapFrame = debounce(() => {
@@ -827,23 +798,94 @@ function initNav() {
 
 document.addEventListener("DOMContentLoaded", () => { initNav(); initScope(); initEditor(); initResult(); });
 
-// Browse grid: instant client-side title filter.
-function initGridFilter() {
-  const input = document.querySelector('[data-role="grid-filter"]');
-  const grid = document.querySelector('[data-role="grid"]');
-  if (!input || !grid) return;
-  const items = [...grid.children];
-  const empty = document.querySelector('[data-role="grid-empty"]');
-  const strip = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const titles = items.map((li) => strip(li.dataset.title || ""));
-  input.addEventListener("input", () => {
-    const q = strip(input.value.trim());
-    let shown = 0;
-    items.forEach((li, i) => { const ok = !q || titles[i].includes(q); li.hidden = !ok; shown += ok; });
-    if (empty) empty.hidden = shown > 0;
+// Home page: one box filters the movie and show posters as you type (the start of any word in the title or
+// original title, ignoring accents and punctuation). With text in it, both kinds show in labelled sections;
+// empty, the tabs pick one. The filter is kept in the address, so Back and the title chip's ✕ return to it.
+// Nothing opens by itself: Enter only puts the keyboard away and moves to the first poster.
+const normTitle = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .replace(/['’`]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9|]+/g, " ").trim();
+function titleMatches(title, q) {
+  if (!q) return true;
+  const qWords = q.split(" ");
+  return title.split("|").some((t) => {
+    const words = t.trim().split(" ");
+    if (qWords.every((qw) => words.some((w) => w.startsWith(qw)))) return true;
+    // "spiderman" for "Spider-Man", "xmen" for "X-Men": the words run together, from any word on
+    const flat = q.replace(/ /g, "");
+    return words.some((_, i) => words.slice(i).join("").startsWith(flat));
   });
 }
-document.addEventListener("DOMContentLoaded", initGridFilter);
+function initTitles() {
+  const input = $('[data-role="find"]');
+  if (!input) return;
+  const groups = [...document.querySelectorAll(".title-group")];
+  const tabs = $('[data-role="tabs"]'), empty = $('[data-role="grid-empty"]');
+  const tab = $('[data-role="tabs"] [aria-current="page"]')?.getAttribute("href")?.split("=")[1] || groups[0]?.dataset.kind;
+  const items = groups.map((g) => [...g.querySelectorAll("li")].map((li) => ({ li, t: normTitle(li.dataset.title || "") })));
+  const remember = () => {
+    const params = new URLSearchParams(location.search);
+    input.value.trim() ? params.set("find", input.value.trim()) : params.delete("find");
+    const url = "/" + (params.toString() ? "?" + params : "");
+    history.replaceState(history.state, "", url);
+    sessionStorage.setItem("qgf:titles", url);
+  };
+  const saveLater = debounce(remember, 300);
+  function apply() {
+    const q = normTitle(input.value);
+    let total = 0;
+    groups.forEach((g, gi) => {
+      let n = 0;
+      for (const { li, t } of items[gi]) { const ok = titleMatches(t, q); li.hidden = !ok; n += ok; }
+      $('[data-role="count"]', g).textContent = n;
+      $('[data-role="group-head"]', g).hidden = !q;
+      g.classList.toggle("filtering", !!q);
+      g.hidden = q ? n === 0 : g.dataset.kind !== tab;
+      total += n;
+    });
+    if (tabs) tabs.hidden = !!q;
+    empty.hidden = !q || total > 0;
+    $('[data-role="empty-q"]', empty).textContent = input.value.trim();
+    return total;
+  }
+  input.addEventListener("input", () => {
+    const n = apply();
+    saveLater();
+    if (input.value.trim()) announce(n ? `${n} match${n === 1 ? "" : "es"}` : "Nothing matches");
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    const first = groups.flatMap((g) => g.hidden ? [] : [...g.querySelectorAll("li:not([hidden]) a")])
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+    remember();
+    if (first) { input.blur(); first.focus(); }
+  });
+  // Arrow keys move between posters, by position on screen (rows wrap with the window width).
+  document.addEventListener("keydown", (e) => {
+    const a = e.target.closest?.(".title-group li a");
+    if (!a || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    const links = groups.flatMap((g) => g.hidden ? [] : [...g.querySelectorAll("li:not([hidden]) a")]);
+    const box = (l) => l.getBoundingClientRect();
+    const cur = box(a), i = links.indexOf(a);
+    let next;
+    if (e.key === "ArrowLeft") next = links[i - 1];
+    else if (e.key === "ArrowRight") next = links[i + 1];
+    else {
+      const down = e.key === "ArrowDown";
+      const rows = links.filter((l) => (down ? box(l).top > cur.top + 5 : box(l).top < cur.top - 5));
+      if (!rows.length) { if (!down) input.focus(); e.preventDefault(); return; }
+      const rowTop = down ? Math.min(...rows.map((l) => box(l).top)) : Math.max(...rows.map((l) => box(l).top));
+      next = rows.filter((l) => Math.abs(box(l).top - rowTop) < 5)
+        .sort((x, y) => Math.abs(box(x).left - cur.left) - Math.abs(box(y).left - cur.left))[0];
+    }
+    if (next) { e.preventDefault(); next.focus(); next.scrollIntoView({ block: "nearest" }); }
+  });
+  // Opening a title from the grid: remember this view for the ✕ on its chip.
+  document.addEventListener("click", (e) => { if (e.target.closest(".title-group a, [data-role=tabs] a")) remember(); });
+  if (input.value) apply();
+  remember();
+}
+document.addEventListener("DOMContentLoaded", initTitles);
 
 // Links and forms that reload the same page (Movies / TV tabs, admin sorting and buttons) keep the
 // user where they were instead of jumping. Never use #anchors for these.

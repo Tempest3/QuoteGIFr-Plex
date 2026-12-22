@@ -66,6 +66,7 @@ def search_page(
     page: int = Query(1, ge=1, le=100),
     tab: str | None = Query(None, pattern="^(movies|shows)$"),
     full: bool = False,
+    find: str = "",
     conn: sqlite3.Connection = Depends(get_db),
     user: dict = Depends(require_user),
 ):
@@ -83,8 +84,12 @@ def search_page(
         scope = catalog.Scope()  # stale/invalid (or not shared) keys: fall back to everything
     hits: list[index.Hit] = []
     q = q.strip()[:200]
-    broad = bool(q) and scope.is_empty() and index.too_broad(q)
-    if q and not broad:
+    # Quotes are always searched inside a chosen movie or show. A quote with no title (an old link)
+    # is kept and carried into whichever title is picked next.
+    pending_q = q if scope.is_empty() else ""
+    if pending_q:
+        q = ""
+    if q:
         hits = index.search(conn, q, limit=PAGE + 1, offset=(page - 1) * PAGE, access=acc, **scope.search_kwargs())
     more = len(hits) > PAGE
     # Only offer Movies / TV shows if this user has something there; open on one they do have.
@@ -94,7 +99,7 @@ def search_page(
     browse = None if q else _browse(conn, scope, tab, full, acc)
     return _templates(request).TemplateResponse(request, "search.html", {
         "q": q, "scope": scope, "scope_info": scope_info, "hits": hits[:PAGE], "page": page, "more": more,
-        "broad": broad, "browse": browse, "tab": tab, "tabs": tabs,
+        "browse": browse, "tab": tab, "tabs": tabs, "pending_q": pending_q, "find": find.strip()[:100],
         "first_visit": conn.execute("SELECT 1 FROM renders WHERE user_id IS ? LIMIT 1", (user.get("plex_id"),)).fetchone() is None,
     })
 
@@ -116,11 +121,12 @@ def _browse(conn: sqlite3.Connection, scope: catalog.Scope, tab: str | None, ful
         return {"kind": "episodes", "entries": catalog.episodes(conn, scope.show, scope.season)}
     if scope.show:
         return {"kind": "seasons", "entries": catalog.season_grid(conn, scope.show), "show": scope.show}
-    if tab == "shows":
-        return {"kind": "shows", "entries": catalog.shows_grid(conn, acc)}
-    if tab == "movies":
-        return {"kind": "movies", "entries": catalog.movies_grid(conn, acc)}
-    return {"kind": "none"}
+    if tab is None:
+        return {"kind": "none"}
+    # The home page has both grids: the title filter searches movies and shows together.
+    return {"kind": "titles", "groups": [
+        {"kind": t, "entries": catalog.movies_grid(conn, acc) if t == "movies" else catalog.shows_grid(conn, acc)}
+        for t in catalog.browse_tabs(conn, acc)]}
 
 
 ART_SIZES = {"poster": (200, 300), "still": (400, 225)}

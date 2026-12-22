@@ -59,8 +59,10 @@ def test_one_show_share_sees_only_that_show(app):
         assert "Teen Wolf" in shows and "Other Show" not in shows
         movies = friend.get("/?tab=movies").text
         assert "Robot Movie" not in movies and "Secret Movie" not in movies
-        found = friend.get("/?q=wolfsbane").text
-        assert "Teen Wolf" in found and "Other Show" not in found and "Robot Movie" not in found
+        found = friend.get("/?show=100&q=wolfsbane").text
+        assert "everywhere in title 10" in found and "title 20" not in found
+        home = friend.get("/?q=wolfsbane").text  # no title picked: posters of what they can see
+        assert "Teen Wolf" in home and "Other Show" not in home and "Robot Movie" not in home
         assert [r["title"] for r in friend.get("/api/titles?q=ol").json()["results"]] == ["Teen Wolf"]
         assert friend.get("/api/titles?q=show").json()["results"] == []
         assert friend.get("/api/titles?q=movie").json()["results"] == []
@@ -181,12 +183,14 @@ def test_migration_008_rechecks_users_stored_as_seeing_nothing(tmp_path):
     from quotegifr import db
     conn = db.connect(tmp_path / "q.db")
     db.migrate(conn)
-    conn.execute("PRAGMA user_version = 7")  # as a database from before 008
     with conn:
         conn.execute("INSERT INTO users (plex_id, username, status, access_checked_at, access_summary)"
                      " VALUES (1, 'grantee', 'approved', CURRENT_TIMESTAMP, 'nothing'),"
                      " (2, 'friend', 'approved', CURRENT_TIMESTAMP, 'Movies, TV Shows')")
-    db.migrate(conn)
+    import pathlib
+    import quotegifr
+    sql = pathlib.Path(quotegifr.__file__).parent / "migrations" / "008_recheck_nothing.sql"
+    conn.executescript(sql.read_text())  # as a database from before 008 gets it
     rows = dict(conn.execute("SELECT username, access_checked_at IS NULL FROM users").fetchall())
     assert rows == {"grantee": 1, "friend": 0}
 

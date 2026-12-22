@@ -126,7 +126,7 @@ def browse_tabs(conn: sqlite3.Connection, access: Access = EVERYTHING) -> list[s
 def movies_grid(conn: sqlite3.Connection, access: Access = EVERYTHING) -> list[dict]:
     ok, a = access.clause()
     rows = conn.execute(
-        "SELECT rating_key AS key, title, year, sub_status = 'indexed' AS searchable, playable"
+        "SELECT rating_key AS key, title, original_title, year, sub_status = 'indexed' AS searchable, playable"
         f" FROM media m WHERE kind = 'movie' AND {ok} ORDER BY {_SORT.format(c='title')}, year", a
     ).fetchall()
     return [dict(r) for r in rows]

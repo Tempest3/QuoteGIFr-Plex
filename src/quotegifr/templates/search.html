@@ -1,8 +1,13 @@
 {% extends "base.html" %}
 {% block title %}{% if q %}{{ q }} · {% endif %}QuoteGIFr{% endblock %}
 {% block content %}
-<h1 class="visually-hidden">QuoteGIFr: find a quote</h1>
-{% if first_visit and not q %}<p class="intro">Find a line from any movie or show, make a GIF of it, and paste it into a chat.</p>{% endif %}
+{% if scope.is_empty() %}
+{#- Home: pick a movie or show first (quotes are always searched inside one). -#}
+<h1 class="visually-hidden">QuoteGIFr: find a movie or show</h1>
+{% if first_visit %}<p class="intro">Find a line from any movie or show, make a GIF of it, and paste it into a chat.</p>{% endif %}
+{% if pending_q %}<p class="notice">Pick a movie or show first; your search “{{ pending_q }}” is kept.</p>{% endif %}
+{% else %}
+<h1 class="visually-hidden">Search {{ scope_info.parts[0] }}</h1>
 <form class="search" method="get" action="/" id="search-form" data-remember-search="{{ 'yes' if q or (browse and browse.kind == 'transcript') else '' }}">
   <input type="hidden" name="movie" value="{{ scope.movie or '' }}">
   <input type="hidden" name="show" value="{{ scope.show or '' }}">
@@ -10,47 +15,40 @@
   <input type="hidden" name="episode" value="{{ scope.episode or '' }}">
 
   <div class="scope" id="scope">
-    <span class="scope-label">Search in</span>
-    {% if scope_info %}
+    {#- The chosen title as a chip: show › season › episode (levels above the current one are links), and ✕
+        back to the titles (with the filter that was typed, restored by app.js). -#}
+    <span class="chip">
       <span class="crumbs">
-        {#- Each level above the current one is a link back to it: show › season › episode. -#}
         {% for p in scope_info.parts %}
           {%- set href = ("/?show=" ~ scope.show) if loop.index == 1 else ("/?show=" ~ scope.show ~ "&season=" ~ scope.season) -%}
           {%- if scope.show and not loop.last %}<a class="crumb" href="{{ href }}">{{ p }}</a>{% else %}<span class="crumb" aria-current="page">{{ p }}</span>{% endif -%}
         {% endfor %}
       </span>
-      <button type="button" class="link" data-action="clear-scope">✕ everything</button>
-      {% if scope.show %}
-        <select data-role="season" aria-label="Season" data-show="{{ scope.show }}" data-selected="{{ scope.season if scope.season is not none else '' }}">
-          <option value="">All seasons</option>
-        </select>
-        <select data-role="episode" aria-label="Episode" data-selected="{{ scope.episode or '' }}" {% if scope.season is none %}hidden{% endif %}>
-          <option value="">All episodes</option>
-        </select>
-      {% endif %}
-    {% else %}
-      <span class="crumb">Everything</span>
-      <span class="picker">
-        <input type="search" data-role="title-picker" placeholder="…or pick a movie / show" autocomplete="off" aria-label="Limit to a movie or show">
-        <ul class="suggestions" data-role="suggestions" hidden></ul>
-      </span>
+      <a class="chip-x" href="/" data-role="to-titles" aria-label="Back to all movies and shows">✕</a>
+    </span>
+    {% if scope.show %}
+      <select data-role="season" aria-label="Season" data-show="{{ scope.show }}" data-selected="{{ scope.season if scope.season is not none else '' }}">
+        <option value="">All seasons</option>
+      </select>
+      <select data-role="episode" aria-label="Episode" data-selected="{{ scope.episode or '' }}" {% if scope.season is none %}hidden{% endif %}>
+        <option value="">All episodes</option>
+      </select>
     {% endif %}
   </div>
 
   <div class="query">
-    <input type="search" name="q" value="{{ q }}" placeholder='Type a quote, e.g. "this is the way"' {% if not browse or browse.kind != "movies" and browse.kind != "shows" %}autofocus{% endif %} required maxlength="200">
+    <input type="search" name="q" value="{{ q }}" placeholder="Search {{ scope_info.parts[-1] if scope.episode else scope_info.parts[0] }} for a quote…" aria-label="Quote to search for" data-role="quote" required maxlength="200">
     <button type="submit">Search</button>
   </div>
   <p class="hint">Use "double quotes" for an exact phrase.</p>
 </form>
+{% endif %}
 
 {% if scope_info and not scope_info.searchable %}
   <p class="notice">This title has no searchable subtitles yet ({{ scope_info.sub_status }}).</p>
 {% endif %}
 
-{% if broad %}
-  <p class="notice">“{{ q }}” is too common to search the whole library. Add more words, use "quotes" for an exact phrase, or pick a movie or show first.</p>
-{% elif q %}
+{% if q %}
   {% if hits %}
     <div class="hits">
       {% set ns = namespace(group=None, loose=0) %}

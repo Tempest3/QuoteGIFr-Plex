@@ -52,7 +52,7 @@ def test_search_scopes(tmp_path):
             html = client.get("/", params=params).text
             return sorted(int(k) for k in __import__("re").findall(r'href="/clip/(\d+)/', html))
 
-        assert keys(q="indeed") == [10, 11, 12]
+        assert keys(q="indeed") == []  # quotes are only searched inside a title
         assert keys(q="indeed", show=100) == [10, 11, 12]
         assert keys(q="indeed", show=100, season=1) == [10, 11]
         assert keys(q="indeed", show=100, season=5, episode=12) == [12]
@@ -60,10 +60,13 @@ def test_search_scopes(tmp_path):
         assert keys(q="vista", movie=1) == [1]
         # episode without season is ignored; bogus show falls back to everything
         assert keys(q="indeed", show=100, episode=12) == [10, 11, 12]
-        assert keys(q="indeed", show=999) == [10, 11, 12]
-        r = client.get("/", params={"q": "the"})
-        assert "too common" in r.text
-        assert "too common" not in client.get("/", params={"q": "the", "movie": 1}).text
+        assert keys(q="indeed", show=999) == []  # an unknown title goes back to the titles
+        # A quote with no title (an old link) is kept and carried into the title picked next.
+        home = client.get("/", params={"q": "the way"}).text
+        assert "Pick a movie or show first" in home and 'href="/?movie=1&amp;q=the%20way"' in home
+        assert 'data-role="find"' in home and 'name="q"' not in home  # one box: find a title
+        page = client.get("/", params={"q": "the", "movie": 1}).text
+        assert "too common" not in page and "Search Robot Movie" in page
 
 
 def test_scope_picker_api(tmp_path):
@@ -85,7 +88,7 @@ def test_search_escapes_subtitle_html(tmp_path):
     index.replace_lines(c, 1, [subs.Line(0, 0, 1000, "<b onmouseover=x>bold</b> claim")])
     c.close()
     with TestClient(app) as client:
-        html = client.get("/", params={"q": "claim"}).text
+        html = client.get("/", params={"q": "claim", "movie": 1}).text
         assert "<b onmouseover" not in html and "&lt;b onmouseover=x&gt;" in html
 
 
@@ -341,3 +344,20 @@ def test_my_clips_home_intro_and_failed_render(tmp_path):
         assert 'class="intro"' not in client.get("/").text
         page = client.get(f"/r/{rid}").text
         assert "Rendering failed" in page and "Back to the editor" in page and f"/clip/1/1?from={rid}" in page
+
+
+def test_original_title_is_kept_for_the_title_filter(tmp_path):
+    from quotegifr import catalog
+    from quotegifr.plex import Item
+    md = {"ratingKey": "7", "type": "movie", "title": "Amélie", "originalTitle": "Le Fabuleux Destin d'Amélie Poulain"}
+    assert Item.from_metadata(md).original_title == "Le Fabuleux Destin d'Amélie Poulain"
+    assert Item.from_metadata(md | {"type": "episode", "originalTitle": "x"}).original_title is None
+    app, s = _app(tmp_path, dev_auth_bypass=True)
+    _seed(s)
+    c = db.connect(s.db_path)
+    with c:
+        c.execute("UPDATE media SET original_title = 'Robo Film' WHERE rating_key = 1")
+    assert catalog.movies_grid(c)[0]["original_title"] == "Robo Film"
+    c.close()
+    with TestClient(app) as client:
+        assert 'data-title="Robot Movie|Robo Film"' in client.get("/").text
