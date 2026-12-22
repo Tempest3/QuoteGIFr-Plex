@@ -158,7 +158,7 @@ def test_editor_trim_captions_preview_and_reopen(tmp_path, sample_video):
         # exact frame for a trim handle (cached on disk)
         f = client.get("/api/media/1/frame", params={"t": 2503, "w": 320})
         assert f.status_code == 200 and f.content[:2] == b"\xff\xd8"
-        assert (s.thumbs_dir / "1" / "2500_320.jpg").exists()
+        assert (s.thumbs_dir / "1" / f"2500_320{render.LOOK}.jpg").exists()
         assert client.get("/api/media/1/frame", params={"t": 0, "w": 999}).status_code == 422
         assert client.get("/api/media/1/frame", params={"t": 999999}).status_code == 422
 
@@ -333,10 +333,10 @@ def test_filmstrip(tmp_path, sample_video):
     with TestClient(app) as client:
         r = client.get("/api/media/1/strip", params={"start": 1000, "n": 8})
         assert r.status_code == 200 and r.content[:2] == b"\xff\xd8"
-        assert (s.thumbs_dir / "1" / "strip_1000_8.jpg").exists()
+        assert (s.thumbs_dir / "1" / f"strip_1000_8{render.LOOK}.jpg").exists()
         assert client.get("/api/media/1/strip", params={"start": 1100, "n": 8}).status_code == 422
         assert client.get("/api/media/1/strip", params={"start": 0, "n": 999}).status_code == 422
-    w = render.probe(s.thumbs_dir / "1" / "strip_1000_8.jpg").width
+    w = render.probe(s.thumbs_dir / "1" / f"strip_1000_8{render.LOOK}.jpg").width
     assert w == 8 * render.STRIP_WIDTH
 
 
@@ -380,3 +380,24 @@ def test_original_title_is_kept_for_the_title_filter(tmp_path):
     c.close()
     with TestClient(app) as client:
         assert 'data-title="Robot Movie|Robo Film"' in client.get("/").text
+
+
+def test_admin_rereads_a_titles_subtitles(tmp_path, monkeypatch):
+    from quotegifr import web
+    from test_indexer import FakePlex, md
+
+    app, s = _app(tmp_path, dev_auth_bypass=True)
+    s.plex_url = "http://plex.invalid"
+    _seed(s)
+    fake = FakePlex([md(1)])
+    fake.close = lambda: None
+    monkeypatch.setattr(web, "PlexClient", lambda *a, **k: fake)
+    with TestClient(app) as client:
+        page = client.get("/", params={"movie": 1}).text
+        assert 'action="/admin/reread"' in page and "Re-read subtitles from Plex" in page
+        r = client.post("/admin/reread", data={"movie": "1"}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"].startswith("/?movie=1&reread=1,0,")
+        assert fake.downloads == [10]
+        page = client.get(r.headers["location"]).text
+        assert "Subtitles read again from Plex: 1 title updated" in page
+        assert client.post("/admin/reread", data={}).status_code == 422

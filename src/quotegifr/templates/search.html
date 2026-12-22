@@ -47,6 +47,20 @@
 {% if scope_info and not scope_info.searchable %}
   <p class="notice">This title has no searchable subtitles yet ({{ scope_info.sub_status }}).</p>
 {% endif %}
+{% if reread %}
+  <p class="notice" role="status">Subtitles read again from Plex: {{ reread[0] }} title{{ "" if reread[0] == 1 else "s" }} updated ({{ "{:,}".format(reread[2]) }} lines){% if reread[1] %}, {{ reread[1] }} failed{% endif %}.</p>
+{% endif %}
+{% if current_user and current_user.is_admin and not scope.is_empty() and not q %}
+  {#- Admins only: for a subtitle file replaced under the same name, which Plex gives no sign of. -#}
+  <form class="admin-reread" method="post" action="/admin/reread" data-keep-scroll>
+    <input type="hidden" name="movie" value="{{ scope.movie or '' }}">
+    <input type="hidden" name="show" value="{{ scope.show or '' }}">
+    <input type="hidden" name="season" value="{{ scope.season if scope.season is not none else '' }}">
+    <input type="hidden" name="episode" value="{{ scope.episode or '' }}">
+    <button type="submit" class="link">Re-read subtitles from Plex</button>
+    <span class="hint">Admin: use after replacing a subtitle file{% if scope.show and not scope.episode %} (every episode {{ "in this season" if scope.season is not none else "of this show" }}){% endif %}.</span>
+  </form>
+{% endif %}
 
 {% if q %}
   {% if hits %}

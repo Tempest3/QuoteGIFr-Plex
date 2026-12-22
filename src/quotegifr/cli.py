@@ -21,9 +21,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--section", type=int, action="append", help="only this library section id (repeatable)")
     p.add_argument("--no-index", action="store_true", help="only sync metadata")
     p.add_argument("--limit", type=int, help="index at most N items")
+    p.add_argument("--tracks", action="store_true",
+                   help="also compare every title's subtitle tracks with Plex (as the nightly check does)")
 
     p = sub.add_parser("index", help="index pending sidecar subtitles via Plex")
     p.add_argument("--limit", type=int)
+    p.add_argument("--key", type=int, action="append",
+                   help="read this title (rating key) from Plex and download its subtitles again, e.g. after "
+                        "replacing the file under the same name (repeatable)")
 
     p = sub.add_parser("extract", help="extract and index embedded subtitle tracks (reads whole files)")
     p.add_argument("--limit", type=int)
@@ -50,9 +55,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "sync":
             st = indexer.sync_library(conn, plex, settings, full=args.full, sections=args.section, progress=say)
             say(f"sync: {st}")
+            if args.tracks:
+                say(f"subtitle tracks: {indexer.check_subtitle_tracks(conn, plex, settings)} titles changed")
             if args.no_index:
                 return 0
-        st = indexer.index_pending_plex(conn, plex, settings, limit=args.limit, progress=say)
+        if args.cmd == "index" and args.key:
+            st = indexer.reread_subtitles(conn, plex, settings, args.key)
+        else:
+            st = indexer.index_pending_plex(conn, plex, settings, limit=args.limit, progress=say)
         say(f"index: indexed={st.indexed} failed={st.failed} lines={st.lines} in {st.seconds:.0f}s")
         for e in st.errors:
             say(f"  ! {e}")

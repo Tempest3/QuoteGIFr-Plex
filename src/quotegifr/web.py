@@ -6,21 +6,24 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import shutil
 import sqlite3
 import subprocess
 from typing import Iterator
 
 import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import access, catalog, db, index, janitor, jobs, publish, render, subs
-from .auth import check_render_quota, limit_interactive, require_user
+from . import access, catalog, db, index, indexer, janitor, jobs, publish, render, subs
+from .auth import check_render_quota, limit_interactive, require_admin, require_user
 from .config import Settings
 from .deps import get_db, get_settings
 from .plex import PlexClient
+
+log = logging.getLogger("quotegifr")
 
 router = APIRouter()
 PAGE = 50
@@ -67,6 +70,7 @@ def search_page(
     tab: str | None = Query(None, pattern="^(movies|shows)$"),
     full: bool = False,
     find: str = "",
+    reread: str = Query("", pattern=r"^(\d+,\d+,\d+)?$"),
     conn: sqlite3.Connection = Depends(get_db),
     user: dict = Depends(require_user),
 ):
@@ -100,8 +104,41 @@ def search_page(
     return _templates(request).TemplateResponse(request, "search.html", {
         "q": q, "scope": scope, "scope_info": scope_info, "hits": hits[:PAGE], "page": page, "more": more,
         "browse": browse, "tab": tab, "tabs": tabs, "pending_q": pending_q, "find": find.strip()[:100],
+        "reread": [int(x) for x in reread.split(",")] if reread and user.get("is_admin") else None,
         "first_visit": conn.execute("SELECT 1 FROM renders WHERE user_id IS ? LIMIT 1", (user.get("plex_id"),)).fetchone() is None,
     })
+
+
+@router.post("/admin/reread")
+def admin_reread(request: Request, movie: str = Form(""), show: str = Form(""), season: str = Form(""),
+                 episode: str = Form(""), admin: dict = Depends(require_admin), conn=Depends(get_db),
+                 settings: Settings = Depends(get_settings)):
+    """Read a title's subtitles from Plex again (e.g. after the file was replaced under the same name)."""
+    scope = catalog.Scope(movie=_opt_int(movie), show=_opt_int(show), season=_opt_int(season),
+                          episode=_opt_int(episode))
+    if scope.media_key:
+        keys = [scope.media_key]
+        back = f"/?movie={scope.movie}" if scope.movie else f"/?show={scope.show}&season={scope.season}&episode={scope.episode}"
+    elif scope.show:
+        sql, args = "SELECT rating_key FROM media WHERE show_key = ?", [scope.show]
+        if scope.season is not None:
+            sql, args = sql + " AND season = ?", args + [scope.season]
+        keys = [r[0] for r in conn.execute(sql, args)]
+        back = f"/?show={scope.show}" + (f"&season={scope.season}" if scope.season is not None else "")
+    else:
+        raise HTTPException(422, "pick a movie or show")
+    if not keys or not settings.plex_url:
+        raise HTTPException(404, "title not found")
+    plex = PlexClient(settings.plex_url, settings.plex_token.get_secret_value(), settings.plex_timeout_s)
+    try:
+        st = indexer.reread_subtitles(conn, plex, settings, keys)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"couldn't reach Plex: {type(e).__name__}")
+    finally:
+        plex.close()
+    log.info("admin %s: re-read subtitles for %d titles (%d indexed, %d failed)",
+             admin.get("username"), len(keys), st.indexed, st.failed)
+    return RedirectResponse(f"{back}&reread={st.indexed},{st.failed},{st.lines}", 303)
 
 
 TRANSCRIPT_LINES = 400
@@ -329,7 +366,7 @@ async def api_strip(media_key: int, request: Request, start: int = Query(ge=0), 
     if start % render.STRIP_STEP_MS:
         raise HTTPException(422, f"start must be a multiple of {render.STRIP_STEP_MS} ms")
     await asyncio.to_thread(_visible_media_in_thread, settings, user, media_key)
-    out = settings.thumbs_dir / str(media_key) / f"strip_{start}_{n}.jpg"
+    out = settings.thumbs_dir / str(media_key) / f"strip_{start}_{n}{render.LOOK}.jpg"
     if not out.exists():
         limit_interactive(request, user)
         def lookup():
@@ -365,7 +402,7 @@ async def api_frame(media_key: int, request: Request, t: int = Query(ge=0), w: i
         raise HTTPException(422, f"w must be one of {FRAME_WIDTHS}")
     t = round(t / 10) * 10
     await asyncio.to_thread(_visible_media_in_thread, settings, user, media_key)
-    out = settings.thumbs_dir / str(media_key) / f"{t}_{w}.jpg"
+    out = settings.thumbs_dir / str(media_key) / f"{t}_{w}{render.LOOK}.jpg"
     if not out.exists():
         limit_interactive(request, user)
         def lookup():
@@ -464,7 +501,7 @@ async def api_preview(body: RenderIn, request: Request, user=Depends(require_use
         recipe, src = await asyncio.to_thread(prepare)
     except (ValueError, FileNotFoundError) as e:
         raise _http_error(e)
-    key = hashlib.sha1(recipe.model_dump_json(exclude={"source_lines", "source_rows"}).encode()).hexdigest()[:20]
+    key = hashlib.sha1((render.LOOK + recipe.model_dump_json(exclude={"source_lines", "source_rows"})).encode()).hexdigest()[:20]
     out = settings.thumbs_dir / "previews" / f"{key}.mp4"
     if not out.exists():
         async with request.app.state.preview_sem:

@@ -8,6 +8,7 @@ import hashlib
 import contextlib
 import logging
 import shutil
+import time
 from urllib.parse import urlsplit
 
 import httpx
@@ -83,6 +84,14 @@ async def _janitor_loop(settings: Settings, conn, publisher: publish.R2Publisher
         await asyncio.sleep(settings.janitor_interval_s)
 
 
+TRACK_CHECK_EVERY_S = 20 * 3600  # once a night, inside INDEX_WINDOW
+
+
+def _track_check_due(conn) -> bool:
+    last = indexer.get_kv(conn, "last_track_check") or {}
+    return time.time() - last.get("at", 0) >= TRACK_CHECK_EVERY_S
+
+
 def _sync_once(settings: Settings) -> None:
     """One background pass: Plex metadata sync, sidecar indexing, and (inside
     INDEX_WINDOW) a bounded batch of embedded-subtitle extraction."""
@@ -90,6 +99,9 @@ def _sync_once(settings: Settings) -> None:
     plex = PlexClient(settings.plex_url, settings.plex_token.get_secret_value(), settings.plex_timeout_s)
     try:
         st = indexer.sync_library(conn, plex, settings)
+        if indexer.in_window(settings.index_window) and _track_check_due(conn):
+            n = indexer.check_subtitle_tracks(conn, plex, settings)
+            log.info("nightly subtitle track check: %d titles changed", n)
         ix = indexer.index_pending_plex(conn, plex, settings)
         if st.fetched or ix.indexed or ix.failed:
             log.info("sync: %d fetched, %d added, %d removed; indexed %d (%d failed) in %.0fs",

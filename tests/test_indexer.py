@@ -1,5 +1,7 @@
 from datetime import datetime
 
+import httpx
+
 from quotegifr import index, indexer
 from quotegifr.config import Settings
 from conftest import SAMPLE_SRT
@@ -38,6 +40,10 @@ class FakePlex:
         self.downloads.append(stream_id)
         if stream_id == 666:
             raise RuntimeError("boom")
+        live = {st["id"] for m in self.items.values() for st in m["Media"][0]["Part"][0]["Stream"]}
+        if stream_id not in live:  # like Plex for a deleted sidecar
+            req = httpx.Request("GET", f"http://plex/library/streams/{stream_id}")
+            raise httpx.HTTPStatusError("404", request=req, response=httpx.Response(404, request=req))
         return SAMPLE_SRT.encode("utf-8")
 
 
@@ -167,3 +173,59 @@ def test_embedded_track_is_not_reextracted_for_a_metadata_refresh(conn, tmp_path
     plex.items[7] = md(7, updated=2, streams=[emb])
     indexer.sync_library(conn, plex, s)
     assert conn.execute("SELECT sub_status FROM media WHERE rating_key = 7").fetchone()[0] == "indexed"
+
+
+def _status(conn, key):
+    return tuple(conn.execute("SELECT sub_stream_id, sub_status FROM media WHERE rating_key = ?", (key,)).fetchone())
+
+
+def test_reread_downloads_a_same_named_replacement_again(conn, tmp_path):
+    # Bazarr's upload overwrote the sidecar: same stream id, same updatedAt. Only an explicit re-read sees it.
+    plex = FakePlex([md(1), md(2)])
+    s = settings(tmp_path)
+    indexer.sync_library(conn, plex, s)
+    indexer.index_pending_plex(conn, plex, s)
+    plex.downloads.clear()
+    st = indexer.reread_subtitles(conn, plex, s, [1])
+    assert plex.downloads == [10] and st.indexed == 1 and _status(conn, 1) == (10, "indexed")
+
+
+def test_a_vanished_track_is_followed_to_the_new_one(conn, tmp_path):
+    # The sidecar was deleted and added again: Plex gave it a new stream id, but kept updatedAt, so the sync
+    # didn't refetch. Downloading the old id gets a 404, and the title is read again.
+    plex = FakePlex([md(1)])
+    s = settings(tmp_path)
+    indexer.sync_library(conn, plex, s)
+    indexer.index_pending_plex(conn, plex, s)
+    plex.items[1] = md(1, streams=[dict(SIDE, id=298473)])
+    conn.execute("UPDATE media SET sub_status = 'pending' WHERE rating_key = 1")
+    plex.downloads.clear()
+    st = indexer.index_pending_plex(conn, plex, s)
+    assert plex.downloads == [10, 298473] and (st.indexed, st.failed) == (1, 0)
+    assert _status(conn, 1) == (298473, "indexed")
+
+    # gone with no replacement: marked failed, without looping
+    plex.items[1] = md(1, streams=[])
+    conn.execute("UPDATE media SET sub_status = 'pending' WHERE rating_key = 1")
+    st = indexer.index_pending_plex(conn, plex, s)
+    assert _status(conn, 1) == (None, "none") and st.failed == 0
+
+
+def test_nightly_track_check_finds_new_and_failed_tracks(conn, tmp_path):
+    plex = FakePlex([md(1), md(2), md(3)])
+    s = settings(tmp_path)
+    indexer.sync_library(conn, plex, s)
+    indexer.index_pending_plex(conn, plex, s)
+    assert indexer.check_subtitle_tracks(conn, plex, s) == 0  # nothing changed: nothing stored
+
+    plex.items[1] = md(1, streams=[dict(SIDE, id=555)])  # re-added sidecar, updatedAt unchanged
+    plex.items[2] = md(2, streams=[dict(SIDE, id=21, languageCode="hin")])  # ".hi.srt" read as Hindi
+    conn.execute("UPDATE media SET sub_status = 'error', sub_error = 'x' WHERE rating_key = 3")
+    assert indexer.sync_library(conn, plex, s).fetched == 0  # the normal sync can't see these
+    assert indexer.check_subtitle_tracks(conn, plex, s) == 2
+    plex.downloads.clear()
+    indexer.index_pending_plex(conn, plex, s)
+    assert sorted(plex.downloads) == [30, 555]
+    assert _status(conn, 1) == (555, "indexed")
+    assert _status(conn, 2) == (20, "indexed")  # kept: the lines aren't wiped
+    assert indexer.get_kv(conn, "last_track_check") | {"at": 0} == {"at": 0, "changed": 2, "kept": 1}

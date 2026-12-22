@@ -384,3 +384,7 @@ a.crumb { color: var(--accent); text-decoration: underline; text-underline-offse
 .chip-x:hover { background: #2b3038; }
 @media (pointer: coarse), (max-width: 640px) { .chip-x { min-width: 44px; min-height: 44px; } }
 .browse:first-child, h1.visually-hidden + .browse, .intro + .browse, .notice + .browse { margin-top: 0; }
+
+/* Admin "Re-read subtitles" under a chosen title's search box. */
+.admin-reread { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .5rem; margin: .5rem 0 1rem; }
+.admin-reread button.link { color: var(--accent); text-decoration: underline; padding: 0; }

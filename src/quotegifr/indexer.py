@@ -15,6 +15,8 @@ from datetime import datetime, time as dtime
 from pathlib import Path
 from typing import Callable
 
+import httpx
+
 from . import media_check, index, subs
 from .config import Settings
 from .pathmap import UnmappedPathError
@@ -222,35 +224,137 @@ def _upsert(conn: sqlite3.Connection, item: Item, langs: list[str], existed: boo
 
 # --- indexing ----------------------------------------------------------------
 
+class _Gone(Exception):
+    """Plex no longer has this subtitle track (the file was deleted or replaced since the last sync)."""
+
+
 def index_pending_plex(
     conn: sqlite3.Connection, plex: PlexClient, settings: Settings,
     limit: int | None = None, workers: int = 4, progress: Progress | None = None,
+    keys: list[int] | None = None,
 ) -> IndexStats:
     """Download sidecar subtitles through Plex and index them. No disk reads on the server's array."""
     t0 = time.monotonic()
     st = IndexStats()
-    rows = conn.execute(
-        "SELECT rating_key, sub_stream_id, sub_codec FROM media"
-        " WHERE sub_status = 'pending' AND sub_source = 'plex' ORDER BY rating_key"
-        + (" LIMIT ?" if limit else ""), (limit,) if limit else (),
-    ).fetchall()
+    gone = _index_rows(conn, plex, _pending_rows(conn, limit, keys), workers, progress, st)
+    if gone:
+        # A track Plex no longer has: the title's subtitles changed since the last sync, and its updatedAt often
+        # didn't move. Read the title again and index whatever track it has now (once; no retry loop).
+        log.info("%d subtitle tracks are gone from Plex; re-reading those titles", len(gone))
+        _upsert_from_plex(conn, plex, settings, gone)
+        _index_rows(conn, plex, _pending_rows(conn, None, gone), workers, None, st, retrying=True)
+    st.seconds = time.monotonic() - t0
+    return st
 
+
+def _pending_rows(conn: sqlite3.Connection, limit: int | None, keys: list[int] | None) -> list:
+    sql = "SELECT rating_key, sub_stream_id, sub_codec FROM media WHERE sub_status = 'pending' AND sub_source = 'plex'"
+    args: list = []
+    if keys is not None:
+        sql += f" AND rating_key IN ({','.join('?' * len(keys))})" if keys else " AND 0"
+        args += keys
+    sql += " ORDER BY rating_key" + (" LIMIT ?" if limit else "")
+    return conn.execute(sql, args + ([limit] if limit else [])).fetchall()
+
+
+def _index_rows(conn, plex: PlexClient, rows: list, workers: int, progress: Progress | None, st: IndexStats,
+                retrying: bool = False) -> list[int]:
+    """Download and store these rows' subtitles. Returns the keys whose track Plex no longer has."""
     def fetch(row):
         try:
-            data = plex.download_stream(row["sub_stream_id"])
+            try:
+                data = plex.download_stream(row["sub_stream_id"])
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 404:
+                    raise _Gone(f"Plex no longer has subtitle track {row['sub_stream_id']}") from e
+                raise
             text = subs.decode(data)
             fmt = {"ass": "ass", "ssa": "ssa", "webvtt": "vtt", "vtt": "vtt"}.get(row["sub_codec"], None)
             return row, subs.parse(text, fmt=fmt), None
         except Exception as e:  # noqa: BLE001 - recorded per item
-            return row, None, f"{type(e).__name__}: {e}"[:300]
+            return row, e if isinstance(e, _Gone) else None, f"{type(e).__name__}: {e}"[:300]
 
+    gone = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for n, (row, lines, err) in enumerate(pool.map(fetch, rows), 1):
-            _store(conn, row["rating_key"], lines, err, st)
+            if isinstance(lines, _Gone) and not retrying:
+                gone.append(row["rating_key"])
+            else:
+                _store(conn, row["rating_key"], None if isinstance(lines, _Gone) else lines, err, st)
             if progress and n % 500 == 0:
                 progress(f"  indexed {n}/{len(rows)}")
-    st.seconds = time.monotonic() - t0
-    return st
+    return gone
+
+
+def _upsert_from_plex(conn: sqlite3.Connection, plex: PlexClient, settings: Settings, keys: list[int]) -> int:
+    """Fetch these titles' full details from Plex and store them (new subtitle track included). Returns how many."""
+    n = 0
+    for i in range(0, len(keys), 100):
+        batch = plex.metadata(keys[i:i + 100])
+        with conn:
+            for md in batch:
+                item = Item.from_metadata(md)
+                if item.kind in ("movie", "episode"):
+                    _upsert(conn, item, settings.sub_lang_list, existed=True, settings=settings)
+                    n += 1
+    return n
+
+
+def reread_subtitles(conn: sqlite3.Connection, plex: PlexClient, settings: Settings, keys: list[int]) -> IndexStats:
+    """Read these titles from Plex again and download their sidecar subtitles again, even if nothing looks changed.
+
+    For a file replaced under the same name: Plex keeps its stream id and updatedAt, and reports no size or date,
+    so nothing else notices. Embedded tracks are left alone (re-extracting reads the whole video file).
+    """
+    _upsert_from_plex(conn, plex, settings, keys)
+    with conn:
+        conn.executemany("UPDATE media SET sub_status = 'pending', sub_error = NULL"
+                         " WHERE rating_key = ? AND sub_source = 'plex'", [(k,) for k in keys])
+    return index_pending_plex(conn, plex, settings, keys=keys)
+
+
+def check_subtitle_tracks(conn: sqlite3.Connection, plex: PlexClient, settings: Settings) -> int:
+    """Compare every title's subtitle tracks with Plex's, and take up any that changed. Returns how many changed.
+
+    The library listing that each sync starts from has no streams, so a subtitle file added, deleted or renamed
+    without the title's updatedAt moving goes unseen. This fetches full details for everything (about one request
+    per 100 titles, from Plex's database only), and only stores titles whose chosen track differs, so the video
+    files aren't touched. Sidecars that failed last time are tried again.
+    """
+    langs = settings.sub_lang_list
+    known = {r["rating_key"]: (r["sub_stream_id"], r["sub_status"], r["sub_source"])
+             for r in conn.execute("SELECT rating_key, sub_stream_id, sub_status, sub_source FROM media"
+                                   " WHERE kind IN ('movie', 'episode')")}
+    keys = list(known)
+    changed = kept = 0
+    for i in range(0, len(keys), 100):
+        batch = plex.metadata(keys[i:i + 100])
+        with conn:
+            for md in batch:
+                item = Item.from_metadata(md)
+                if item.rating_key not in known or item.kind not in ("movie", "episode"):
+                    continue
+                choice = choose_subtitle(item.streams, langs)
+                stream_id, status, source = known[item.rating_key]
+                if (choice.stream_id if choice else None) != stream_id:
+                    if source == "plex" and status == "indexed" and (choice is None or choice.source != "plex"):
+                        # Never trade an indexed subtitle file for nothing or for a built-in track here: a file
+                        # Plex suddenly reads as another language (".hi.srt" taken as Hindi) would wipe the lines,
+                        # or send the whole video file to be read for its built-in track. A title refetched by the
+                        # normal sync (its updatedAt moved) still takes the change.
+                        kept += 1
+                        continue
+                    _upsert(conn, item, langs, existed=True, settings=settings)
+                    changed += 1
+                elif status == "error" and source == "plex":
+                    conn.execute("UPDATE media SET sub_status = 'pending', sub_error = NULL WHERE rating_key = ?",
+                                 (item.rating_key,))
+                    changed += 1
+    if kept:
+        log.warning("subtitle track check: kept the indexed subtitle file of %d titles whose English sidecar "
+                    "Plex no longer lists (renamed or mislabelled?)", kept)
+    set_kv(conn, "last_track_check", {"at": int(time.time()), "changed": changed, "kept": kept})
+    return changed
 
 
 def in_window(window: str, now: datetime | None = None) -> bool:

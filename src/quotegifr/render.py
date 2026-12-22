@@ -184,13 +184,20 @@ def output_size(info: VideoInfo, width: int) -> tuple[int, int]:
     return width, max(2, height)
 
 
+# Bump when the look of frames changes (e.g. tone mapping), so cached editor frames and previews are made again.
+LOOK = "m"
+
+
 def tonemap_filters(info: VideoInfo) -> list[str]:
     """HDR -> SDR (BT.709). Input colour properties are stated explicitly because
-    they are lost after GPU scaling/hwdownload. Runs at output size, so it is cheap."""
+    they are lost after GPU scaling/hwdownload. Runs at output size, so it is cheap.
+
+    Mobius, not Hable: Hable crushed dark scenes (Attack of the Clones at night was nearly black); Mobius keeps
+    everything below its knee as is and only rolls off the highlights."""
     tin = "arib-std-b67" if info.transfer == "arib-std-b67" else "smpte2084"
     return [
         f"zscale=tin={tin}:min=bt2020nc:pin=bt2020:rin=tv:t=linear:npl=100",
-        "format=gbrpf32le", "zscale=p=bt709", "tonemap=tonemap=hable:desat=0",
+        "format=gbrpf32le", "zscale=p=bt709", "tonemap=tonemap=mobius:param=0.3:desat=0",
         "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p",
     ]
 
@@ -232,7 +239,9 @@ def build_command(
         "-i", str(src), "-filter_threads", str(accel.threads),
     ]
     if recipe.fmt == "gif":
-        graph = (f"[0:V:0]{chain},split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];"
+        # The palette comes from every pixel of every frame: with stats_mode=diff, a caption that stays put
+        # never counted, so its white had no palette entry and came out tinted.
+        graph = (f"[0:V:0]{chain},split[a][b];[a]palettegen=max_colors=128:stats_mode=full[p];"
                  "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle[v]")
         cmd += ["-filter_complex", graph, "-map", "[v]", "-an", "-sn", "-dn", "-loop", "0", "-f", "gif"]
     elif recipe.fmt == "mp4":
