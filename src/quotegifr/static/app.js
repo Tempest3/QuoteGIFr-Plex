@@ -125,6 +125,18 @@ const fmtMs = (ms) => {
 };
 const PAD_BEFORE = 250, PAD_AFTER = 400;
 
+// Rows of a line run top to bottom in time. A line is timed as a whole, so each row's time is estimated by sharing
+// the line's time out by characters. Kept in step with subs.row_times() on the server.
+function rowTimes(start, end, rows) {
+  const w = rows.map((r) => Math.max(1, r.length));
+  const total = w.reduce((a, b) => a + b, 0), span = end - start;
+  let acc = 0;
+  return w.map((x) => { const a = start + Math.round(span * acc / total); acc += x; return [a, start + Math.round(span * acc / total)]; });
+}
+// Caption size as (share of width, cap as share of height). Kept in step with subs.CAPTION_SIZES.
+const CAPTION_SIZES = { s: [0.064, 0.13], m: [0.076, 0.16], l: [0.09, 0.19] };
+const STRIP_STEP = 250, STRIP_W = 96, STRIP_MAX = 120;
+
 function initEditor() {
   const ed = $("#editor");
   if (!ed) return;
@@ -142,11 +154,38 @@ function initEditor() {
   const list = $("#lines");
   const form = $("#render-form");
   const status = $("#render-status");
+
+  // ---- lines and rows
+  const rows = () => [...list.querySelectorAll(".line")];
+  const row = (idx) => list.querySelector(`.line[data-idx="${idx}"]`);
+  const lineStart = (idx) => Number(row(idx).dataset.startMs);
+  const lineEnd = (idx) => Number(row(idx).dataset.endMs);
+  const rowTexts = (idx) => [...row(idx).querySelectorAll(".row")].map((r) => r.textContent);
+  const lastRow = (idx) => rowTexts(idx).length - 1;
+  const rowTime = (idx, r) => rowTimes(lineStart(idx), lineEnd(idx), rowTexts(idx))[r];
+
   const state = {
-    start: init.start_idx, end: init.end_idx,
-    inMs: init.in_ms ?? null, outMs: init.out_ms ?? null,
+    start: init.start_idx, end: init.end_idx, startRow: init.start_row ?? 0, endRow: init.end_row ?? null,
+    inMs: init.in_ms ?? null, outMs: init.out_ms ?? null, active: "in",
     captions: Object.fromEntries(Object.entries(init.captions || {}).map(([k, v]) => [Number(k), v])),
+    capRows: {},  // the chosen rows each caption rewrite was made for
   };
+  if (state.endRow === null) state.endRow = lastRow(state.end);
+
+  const selFirst = () => rowTime(state.start, state.startRow)[0];
+  const selLast = () => rowTime(state.end, state.endRow)[1];
+  const defaultIn = () => Math.max(0, selFirst() - PAD_BEFORE);
+  const defaultOut = () => Math.min(durationMs, selLast() + PAD_AFTER);
+  const clipMs = () => state.outMs - state.inMs;
+  // the trim may reach this far around the selected lines (the server checks the same)
+  const bounds = () => [Math.max(0, lineStart(state.start) - windowMs), Math.min(durationMs, lineEnd(state.end) + windowMs)];
+  const selectedRows = (idx) => {
+    const lo = idx === state.start ? state.startRow : 0, hi = idx === state.end ? state.endRow : lastRow(idx);
+    return rowTexts(idx).slice(lo, hi + 1);
+  };
+  const captionText = (idx) => state.captions[idx] ?? selectedRows(idx).join("\n");
+  for (const k of Object.keys(state.captions)) if (row(k)) state.capRows[k] = selectedRows(Number(k)).join("\n");
+
   // options
   form.elements.fmt.value = init.fmt || "gif";
   form.elements.width.value = String(init.width || 480);
@@ -159,91 +198,183 @@ function initEditor() {
     $("#caption-size").classList.toggle("off", !captionsOn());
     for (const r of $("#caption-size").querySelectorAll("input")) r.disabled = !captionsOn();
     $("#caption-edit").hidden = !captionsOn();
+    $("#cap-preview").hidden = !captionsOn();
     for (const ta of $("#captions").querySelectorAll("textarea")) ta.disabled = !captionsOn();
+    paintOverlays();
   }
   form.elements.burn_captions.addEventListener("change", syncCaptions);
-  syncCaptions();
+  for (const r of $("#caption-size").querySelectorAll("input")) r.addEventListener("change", paintOverlays);
 
-  const rows = () => [...list.children];
-  const row = (idx) => list.querySelector(`[data-idx="${idx}"]`);
-  const lineStart = (idx) => Number(row(idx).dataset.startMs);
-  const lineEnd = (idx) => Number(row(idx).dataset.endMs);
-  const defaultIn = () => Math.max(0, lineStart(state.start) - PAD_BEFORE);
-  const defaultOut = () => Math.min(durationMs, lineEnd(state.end) + PAD_AFTER);
-  const clipMs = () => state.outMs - state.inMs;
-
-  // ---- line selection
-  function select(start, end, keepTrim = false) {
-    state.start = start; state.end = end;
-    if (!keepTrim || state.inMs === null) { state.inMs = defaultIn(); state.outMs = defaultOut(); }
+  // ---- picking: a tap picks one whole line; ＋ / − add or drop one row at either end
+  function select(start, startRow, end, endRow) {
+    Object.assign(state, { start, startRow, end, endRow });
+    state.inMs = defaultIn(); state.outMs = defaultOut();
     render();
     loadFrames();
   }
-  function wouldFit(idx) {
-    const s = Math.min(idx, state.start), e = Math.max(idx, state.end);
-    return lineEnd(e) + PAD_AFTER - Math.max(0, lineStart(s) - PAD_BEFORE) <= maxMs;
+  // the row before / after a position, or null if that line isn't loaded (or doesn't exist)
+  const before = (idx, r) => (r > 0 ? [idx, r - 1] : row(idx - 1) ? [idx - 1, lastRow(idx - 1)] : null);
+  const after = (idx, r) => (r < lastRow(idx) ? [idx, r + 1] : row(idx + 1) ? [idx + 1, 0] : null);
+  const fits = (start, startRow, end, endRow) =>
+    Math.min(durationMs, rowTimes(lineStart(end), lineEnd(end), rowTexts(end))[endRow][1] + PAD_AFTER)
+      - Math.max(0, rowTimes(lineStart(start), lineEnd(start), rowTexts(start))[startRow][0] - PAD_BEFORE) <= maxMs;
+  const singleRow = () => state.start === state.end && state.startRow === state.endRow;
+
+  async function edge(action) {
+    let p;
+    if (action === "add-before") {
+      p = before(state.start, state.startRow);
+      if (!p && await loadMore(-1)) p = before(state.start, state.startRow);
+      if (p && fits(p[0], p[1], state.end, state.endRow)) select(p[0], p[1], state.end, state.endRow);
+    } else if (action === "add-after") {
+      p = after(state.end, state.endRow);
+      if (!p && await loadMore(1)) p = after(state.end, state.endRow);
+      if (p && fits(state.start, state.startRow, p[0], p[1])) select(state.start, state.startRow, p[0], p[1]);
+    } else if (action === "drop-first" && !singleRow()) {
+      p = after(state.start, state.startRow);
+      select(p[0], p[1], state.end, state.endRow);
+    } else if (action === "drop-last" && !singleRow()) {
+      p = before(state.end, state.endRow);
+      select(state.start, state.startRow, p[0], p[1]);
+    }
+    list.querySelector(`.edge [data-edge="${action}"]:not(:disabled)`)?.focus();
   }
-  function onLine(li) {
-    const idx = Number(li.dataset.idx);
-    if (li.classList.contains("disabled")) return;
-    if (idx < state.start || idx > state.end) select(Math.min(idx, state.start), Math.max(idx, state.end));
-    else if (state.start === state.end) return;
-    else if (idx === state.start) select(idx + 1, state.end);
-    else if (idx === state.end) select(state.start, idx - 1);
-    else select(idx, idx);
-  }
-  list.addEventListener("click", (e) => { const li = e.target.closest(".line"); if (li) onLine(li); });
-  list.addEventListener("keydown", (e) => {
+  list.addEventListener("click", (e) => {
+    const eb = e.target.closest("[data-edge]");
+    if (eb) { edge(eb.dataset.edge); return; }
     const li = e.target.closest(".line");
-    if (li && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onLine(li); }
+    if (!li || !e.target.closest(".pick")) return;
+    const idx = Number(li.dataset.idx);
+    if (!(state.start === idx && state.end === idx && state.startRow === 0 && state.endRow === lastRow(idx))) select(idx, 0, idx, lastRow(idx));
   });
 
   function lineEl(ln) {
-    const li = el("li", { className: "line", tabIndex: 0, role: "option" });
-    li.setAttribute("aria-selected", "false");
+    const li = el("li", { className: "line" });
     Object.assign(li.dataset, { idx: ln.idx, startMs: ln.start_ms, endMs: ln.end_ms });
-    li.append(el("span", { className: "t" }, fmtMs(ln.start_ms)), el("span", { className: "x" }, ln.text));
+    const b = el("button", { type: "button", className: "pick" });
+    b.setAttribute("aria-pressed", "false");
+    const x = el("span", { className: "x" });
+    x.append(...(ln.rows || [ln.text]).map((r) => el("span", { className: "row" }, r)));
+    b.append(el("span", { className: "t" }, fmtMs(ln.start_ms)), x);
+    li.append(b);
     return li;
   }
   async function loadMore(dir) {
-    const first = Number(rows()[0].dataset.idx), last = Number(rows().at(-1).dataset.idx);
+    const all = rows();
+    const first = Number(all[0].dataset.idx), last = Number(all.at(-1).dataset.idx);
     const [start, end] = dir < 0 ? [Math.max(0, first - 10), first - 1] : [last + 1, last + 10];
-    if (end < start) return;
+    if (end < start) { $(`[data-action="more-before"]`, ed).hidden = true; return false; }
     const { lines } = await getJSON(`/api/media/${mediaKey}/lines?start=${start}&end=${end}`);
     if (dir < 0) list.prepend(...lines.map(lineEl)); else list.append(...lines.map(lineEl));
     if (!lines.length) $(`[data-action="more-${dir < 0 ? "before" : "after"}"]`, ed).hidden = true;
     render();
+    return lines.length > 0;
   }
   $('[data-action="more-before"]', ed).addEventListener("click", () => loadMore(-1));
   $('[data-action="more-after"]', ed).addEventListener("click", () => loadMore(1));
 
-  // ---- trim handles
+  // ---- trimmer: filmstrip track with two handles (range inputs, so keys and screen readers work)
   const ranges = { in: $("#in-range"), out: $("#out-range") };
-  const outputs = { in: $("#in-time"), out: $("#out-time") };
+  const strip = $("#strip"), cells = $(".cells", strip), blocks = $("#blocks");
+  const frameImgs = { in: $("#frame-in"), out: $("#frame-out") };
+  const figs = { in: $('[data-frame="in"]'), out: $('[data-frame="out"]') };
+  let sprite = null;          // { url, start, n, h } once the filmstrip has loaded
+  let dragging = null;        // which handle a pointer is moving (for snapping and the live picture)
+  const THUMB = 16;           // handle width in px; positions on the track are measured between handle centres
+  const frac = (t) => { const [lo, hi] = bounds(); return hi > lo ? (t - lo) / (hi - lo) : 0; };
+  const pos = (t) => `calc(${THUMB / 2}px + ${frac(t)} * (100% - ${THUMB}px))`;
+
   function setTrim(which, ms, { frames = true } = {}) {
-    const lo = Math.max(0, lineStart(state.start) - windowMs);
-    const hi = Math.min(durationMs, lineEnd(state.end) + windowMs);
+    const [lo, hi] = bounds();
     if (which === "in") state.inMs = Math.min(Math.max(lo, Math.round(ms)), state.outMs - 200);
     else state.outMs = Math.max(Math.min(hi, Math.round(ms)), state.inMs + 200);
     render();
     if (frames) loadFrames(which);
   }
+  function setActive(which) {
+    state.active = which;
+    document.querySelector(`[name="fine-which"][value="${which}"]`).checked = true;
+    for (const w of ["in", "out"]) figs[w].classList.toggle("active", w === which);
+    ranges.in.style.zIndex = which === "in" ? 3 : 2; ranges.out.style.zIndex = which === "out" ? 3 : 2;
+  }
+  // gentle snapping while dragging with a finger or mouse (never for keys): the automatic trim and line edges
+  function snap(which, v) {
+    const [lo, hi] = bounds();
+    const near = Math.max(60, (hi - lo) * 0.012);
+    const points = [which === "in" ? defaultIn() : defaultOut()];
+    for (const li of rows()) points.push(Number(li.dataset.startMs), Number(li.dataset.endMs));
+    let best = v, bestD = near;
+    for (const p of points) { const d = Math.abs(p - v); if (d < bestD) { best = p; bestD = d; } }
+    return best;
+  }
   for (const which of ["in", "out"]) {
-    ranges[which].addEventListener("input", () => setTrim(which, Number(ranges[which].value), { frames: false }));
-    ranges[which].addEventListener("change", () => setTrim(which, Number(ranges[which].value)));
-    for (const b of ed.querySelectorAll(`[data-handle="${which}"] [data-nudge]`)) {
-      b.addEventListener("click", () => setTrim(which, (which === "in" ? state.inMs : state.outMs) + Number(b.dataset.nudge)));
+    const r = ranges[which];
+    r.addEventListener("pointerdown", () => { dragging = which; setActive(which); });
+    r.addEventListener("focus", () => setActive(which));
+    r.addEventListener("input", () => {
+      const v = dragging === which ? snap(which, Number(r.value)) : Number(r.value);
+      setTrim(which, v, { frames: false });
+      showScrub(which);
+    });
+    r.addEventListener("change", () => { dragging = null; hideScrub(which); loadFrames(which); });
+  }
+  addEventListener("pointerup", () => { if (dragging) { const w = dragging; dragging = null; hideScrub(w); } });
+  for (const radio of document.querySelectorAll('[name="fine-which"]')) radio.addEventListener("change", () => setActive(radio.value));
+  for (const b of ed.querySelectorAll(".fine [data-nudge]")) {
+    b.addEventListener("click", () => setTrim(state.active, (state.active === "in" ? state.inMs : state.outMs) + Number(b.dataset.nudge)));
+  }
+  $('[data-action="reset-trim"]', ed).addEventListener("click", () => { state.inMs = defaultIn(); state.outMs = defaultOut(); render(); loadFrames(); });
+  for (const w of ["in", "out"]) figs[w].addEventListener("click", () => setActive(w));
+
+  // The filmstrip: one small image per selection holds a frame every 250 ms across the trim range. It paints
+  // the track, and while a handle moves the big picture shows the nearest of its frames, with no requests.
+  const loadStrip = debounce(() => {
+    const [lo, hi] = bounds();
+    const start = Math.floor(lo / STRIP_STEP) * STRIP_STEP;
+    const n = Math.max(1, Math.min(STRIP_MAX, Math.ceil((hi - start) / STRIP_STEP)));
+    const url = `/api/media/${mediaKey}/strip?start=${start}&n=${n}`;
+    if (sprite?.url === url) return;
+    const img = new Image();
+    img.onload = () => { sprite = { url, start, n, h: img.naturalHeight * (n * STRIP_W) / img.naturalWidth }; paintStrip(); };
+    img.onerror = () => { sprite = null; paintStrip(); };
+    img.src = url;
+  }, 300);
+  // background settings that show sprite frame k in a box of width w and height h (cover, centred)
+  function spriteBg(k, w, h) {
+    const s = Math.max(w / STRIP_W, h / sprite.h);
+    const fw = STRIP_W * s;
+    return { backgroundImage: `url("${sprite.url}")`, backgroundSize: `${sprite.n * fw}px ${sprite.h * s}px`,
+             backgroundPosition: `${-(k * fw) + (w - fw) / 2}px ${(h - sprite.h * s) / 2}px` };
+  }
+  const frameAt = (t) => Math.max(0, Math.min(sprite.n - 1, Math.round((t - sprite.start) / STRIP_STEP)));
+  function paintStrip() {
+    cells.replaceChildren();
+    if (!sprite) return;
+    const [lo, hi] = bounds();
+    const W = strip.clientWidth - THUMB, H = strip.clientHeight;
+    const count = Math.max(1, Math.round(W / 44));
+    for (let i = 0; i < count; i++) {
+      const t = lo + (hi - lo) * (i + 0.5) / count;
+      const c = el("div", { className: "cell" });
+      Object.assign(c.style, spriteBg(frameAt(t), W / count, H));
+      cells.append(c);
     }
   }
-  $('[data-action="reset-trim"]', ed).addEventListener("click", () => select(state.start, state.end));
+  function showScrub(which) {
+    if (!sprite) return;
+    const shot = $(".shot", figs[which]), sc = $(".scrub", shot);
+    Object.assign(sc.style, spriteBg(frameAt(which === "in" ? state.inMs : state.outMs), shot.clientWidth, shot.clientHeight));
+    sc.hidden = false;
+    paintOverlay(which);
+  }
+  function hideScrub(which) { $(".scrub", figs[which]).hidden = true; }
 
-  // Frame previews: fetched only when a handle settles, never while dragging (CPU budget).
-  const frameImgs = { in: $("#frame-in"), out: $("#frame-out") };
+  // Exact frames: fetched once a handle settles, never while dragging (CPU budget).
   const frameCtl = { in: null, out: null };
   function fetchFrame(which) {
     const t = which === "in" ? state.inMs : Math.max(0, state.outMs - 42);
     const img = frameImgs[which];
-    const cap = img.parentElement.querySelector("figcaption");
+    const cap = figs[which].querySelector("figcaption");
     cap.dataset.label ??= cap.textContent;
     frameCtl[which]?.abort();
     const ctl = (frameCtl[which] = new AbortController());
@@ -264,28 +395,94 @@ function initEditor() {
       })
       .finally(() => { if (frameCtl[which] === ctl) img.classList.remove("loading"); });
   }
+  for (const w of ["in", "out"]) {
+    frameImgs[w].addEventListener("load", () => {
+      const img = frameImgs[w];
+      if (img.naturalWidth) $(".shot", figs[w]).style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+      hideScrub(w);
+      paintOverlay(w);
+    });
+  }
   const fetchers = { in: debounce(() => fetchFrame("in"), 250), out: debounce(() => fetchFrame("out"), 250) };
   function loadFrames(which) {
     if (which !== "out") fetchers.in();
     if (which !== "in") fetchers.out();
   }
 
-  // ---- captions
+  // Captions drawn over the pictures, at the chosen size, the way the clip will show them.
+  function captionAt(t) {
+    for (let i = state.start; i <= state.end; i++) {
+      if (row(i) && lineStart(i) <= t && t < lineEnd(i)) return captionText(i).trim();
+    }
+    return "";
+  }
+  function paintOverlay(which) {
+    const shot = $(".shot", figs[which]), ov = $(".cap-ov", shot);
+    const text = captionsOn() ? captionAt(which === "in" ? state.inMs : Math.max(0, state.outMs - 42)) : "";
+    ov.textContent = text;
+    ov.hidden = !text;
+    if (!text) return;
+    const [fw, fh] = CAPTION_SIZES[form.elements.caption_size.value] || CAPTION_SIZES.m;
+    const size = Math.min(shot.clientWidth * fw, shot.clientHeight * fh);
+    Object.assign(ov.style, { fontSize: `${size}px`, webkitTextStroke: `${Math.max(1, size / 7)}px #000` });
+  }
+  function paintOverlays() { paintOverlay("in"); paintOverlay("out"); paintCapPreview(); }
+  // Step 3's preview: one frame from the middle of the first chosen row, with its caption at the chosen size.
+  const capFig = $("#cap-preview"), capImg = $("#frame-cap");
+  function paintCapPreview() {
+    const shot = $(".shot", capFig), ov = $(".cap-ov", shot);
+    const text = captionText(state.start).trim();
+    ov.textContent = text; ov.hidden = !text;
+    const [fw, fh] = CAPTION_SIZES[form.elements.caption_size.value] || CAPTION_SIZES.m;
+    const size = Math.min(shot.clientWidth * fw, shot.clientHeight * fh);
+    Object.assign(ov.style, { fontSize: `${size}px`, webkitTextStroke: `${Math.max(1, size / 7)}px #000` });
+  }
+  let capCtl = null;
+  const loadCapFrame = debounce(() => {
+    const [a, b] = rowTime(state.start, state.startRow);
+    const t = Math.round((a + b) / 2 / 10) * 10;
+    capCtl?.abort();
+    const ctl = (capCtl = new AbortController());
+    fetch(`/api/media/${mediaKey}/frame?t=${t}&w=320`, { signal: ctl.signal })
+      .then(async (r) => { if (!r.ok) throw new Error(r.statusText); const old = capImg.src; capImg.src = URL.createObjectURL(await r.blob()); if (old.startsWith("blob:")) URL.revokeObjectURL(old); })
+      .catch(() => {});
+  }, 400);
+  capImg.addEventListener("load", () => {
+    if (capImg.naturalWidth) $(".shot", capFig).style.aspectRatio = `${capImg.naturalWidth} / ${capImg.naturalHeight}`;
+    paintCapPreview();
+  });
+  addEventListener("resize", debounce(() => render({ quiet: true }), 150));
+
+  // ---- captions editor
   const capBox = $("#captions");
   function renderCaptions() {
     capBox.replaceChildren();
     for (let i = state.start; i <= state.end; i++) {
-      const r = row(i);
-      if (!r) continue;
-      const orig = r.querySelector(".x").textContent;
+      if (!row(i)) continue;
+      const orig = selectedRows(i).join("\n");
       const ta = el("textarea", { rows: 2, maxLength: 200, value: state.captions[i] ?? orig, disabled: !captionsOn() });
       ta.addEventListener("input", () => {
-        if (ta.value === orig) delete state.captions[i]; else state.captions[i] = ta.value;
+        if (ta.value === orig) delete state.captions[i]; else { state.captions[i] = ta.value; state.capRows[i] = orig; }
+        paintOverlays();
       });
       const label = el("label", { className: "caption" });
       label.append(el("span", { className: "t" }, fmtMs(lineStart(i))), ta);
       capBox.append(label);
     }
+  }
+
+  // ---- words for where the clip starts and ends, relative to the lines
+  const quote = (s) => {
+    const words = s.replace(/\s+/g, " ").replace(/^[-–—]\s*/, "").trim().split(" ");
+    return `“${words.slice(0, 4).join(" ")}${words.length > 4 ? "…" : ""}”`;
+  };
+  const sec = (ms) => `${(Math.abs(ms) / 1000).toFixed(1)} s`;
+  function describe() {
+    const first = quote(selectedRows(state.start)[0] || ""), last = quote(selectedRows(state.end).at(-1) || "");
+    const di = selFirst() - state.inMs, dout = state.outMs - selLast();
+    const a = Math.abs(di) < 50 ? `Starts right as ${first} begins` : di > 0 ? `Starts ${sec(di)} before ${first}` : `Starts ${sec(di)} into ${first}`;
+    const b = Math.abs(dout) < 50 ? `ends right as ${last} ends` : dout > 0 ? `ends ${sec(dout)} after ${last}` : `ends ${sec(dout)} before ${last} ends`;
+    return [a, b.charAt(0).toUpperCase() + b.slice(1)];
   }
 
   // ---- paint
@@ -294,52 +491,106 @@ function initEditor() {
   const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
   function summary() {
     const n = state.end - state.start + 1;
-    const span = n === 1 ? fmtMs(lineStart(state.start)) : `${fmtMs(lineStart(state.start))}–${fmtMs(lineStart(state.end))}`;
-    return { short: `${n} line${n === 1 ? "" : "s"} · ${secs(clipMs())}`, long: `${n} line${n === 1 ? "" : "s"} selected, ${n === 1 ? "at " + fmtMs(lineStart(state.start)) : "from " + fmtMs(lineStart(state.start)) + " to " + fmtMs(lineStart(state.end))}. Clip ${secs(clipMs())}` };
+    const label = n === 1 && selectedRows(state.start).length < rowTexts(state.start).length ? "part of 1 line" : `${n} line${n === 1 ? "" : "s"}`;
+    const span = n === 1 ? `at ${fmtMs(lineStart(state.start))}` : `from ${fmtMs(lineStart(state.start))} to ${fmtMs(lineStart(state.end))}`;
+    return { short: `${label} · ${secs(clipMs())}`, long: `${label} selected, ${span}. Clip ${secs(clipMs())}` };
   }
-  // Announce only once things settle, so dragging a slider doesn't read out every step.
+  // Announce only once things settle, so dragging a handle doesn't read out every step.
   const announceSoon = debounce((text) => announce(text), 700);
-  function render() {
+  function edgeBar(where) {
+    const li = el("li", { className: `edge edge-${where}` });
+    const add = where === "top" ? "add-before" : "add-after", drop = where === "top" ? "drop-first" : "drop-last";
+    const p = where === "top" ? before(state.start, state.startRow) : after(state.end, state.endRow);
+    const ok = !p || (where === "top" ? fits(p[0], p[1], state.end, state.endRow) : fits(state.start, state.startRow, p[0], p[1]));
+    const addB = el("button", { type: "button", className: "small", disabled: !ok }, where === "top" ? "＋ Add row before" : "＋ Add row after");
+    addB.dataset.edge = add;
+    li.append(addB);
+    if (!ok) li.append(el("span", { className: "muted" }, `would go over ${maxMs / 1000} s`));
+    if (!singleRow()) {
+      const dropB = el("button", { type: "button", className: "small" }, where === "top" ? "− Drop first row" : "− Drop last row");
+      dropB.dataset.edge = drop;
+      li.append(dropB);
+    }
+    return li;
+  }
+  function render({ quiet = false } = {}) {
+    for (const e of list.querySelectorAll(".edge")) e.remove();
     for (const li of rows()) {
       const idx = Number(li.dataset.idx);
       const sel = idx >= state.start && idx <= state.end;
-      const off = !sel && !wouldFit(idx);
+      const rs = [...li.querySelectorAll(".row")];
+      const lo = idx === state.start ? state.startRow : 0, hi = idx === state.end ? state.endRow : rs.length - 1;
+      rs.forEach((r, i) => r.classList.toggle("in", sel && i >= lo && i <= hi));
+      const partial = sel && (lo > 0 || hi < rs.length - 1);
       li.classList.toggle("selected", sel);
-      li.classList.toggle("disabled", off);
-      li.setAttribute("aria-selected", String(sel));
-      if (off) li.setAttribute("aria-disabled", "true"); else li.removeAttribute("aria-disabled");
+      li.querySelector(".pick").setAttribute("aria-pressed", sel ? (partial ? "mixed" : "true") : "false");
     }
-    const lo = Math.max(0, lineStart(state.start) - windowMs);
-    const hi = Math.min(durationMs, lineEnd(state.end) + windowMs);
+    row(state.start).before(edgeBar("top"));
+    row(state.end).after(edgeBar("bottom"));
+
+    // trimmer
+    const [lo, hi] = bounds();
     for (const which of ["in", "out"]) {
       Object.assign(ranges[which], { min: lo, max: hi });
       ranges[which].value = which === "in" ? state.inMs : state.outMs;
-      outputs[which].textContent = fmtMs(which === "in" ? state.inMs : state.outMs);
-      ranges[which].setAttribute("aria-valuetext", fmtMs(which === "in" ? state.inMs : state.outMs));
     }
+    const [da, db] = describe();
+    ranges.in.setAttribute("aria-valuetext", `${da} (${fmtMs(state.inMs)})`);
+    ranges.out.setAttribute("aria-valuetext", `${db} (${fmtMs(state.outMs)})`);
+    $("#in-desc").textContent = da;
+    $("#out-desc").textContent = db;
+    $(".dim-l", strip).style.width = pos(state.inMs);
+    $(".dim-r", strip).style.left = pos(state.outMs);
+    Object.assign($(".win", strip).style, { left: pos(state.inMs), right: `calc(100% - ${pos(state.outMs)})` });
+    $(".tick-in", strip).style.left = pos(defaultIn());
+    $(".tick-out", strip).style.left = pos(defaultOut());
+    $("#end-l").textContent = `‹ ${sec(selFirst() - lo)} before`;
+    $("#end-r").textContent = `${sec(hi - selLast())} after ›`;
+    // where lines are spoken, under the strip: the chosen rows bright (labelled when there's room), others faint
+    blocks.replaceChildren();
+    const trackW = strip.clientWidth - THUMB;
+    for (const li of rows()) {
+      const i = Number(li.dataset.idx);
+      if (lineEnd(i) <= lo || lineStart(i) >= hi) continue;
+      const times = rowTimes(lineStart(i), lineEnd(i), rowTexts(i));
+      times.forEach(([a, b], r) => {
+        const chosen = i >= state.start && i <= state.end && (i > state.start || r >= state.startRow) && (i < state.end || r <= state.endRow);
+        const fa = Math.max(0, frac(a)), fb = Math.min(1, frac(b));
+        if (fb <= fa) return;
+        const blk = el("div", { className: chosen ? "block" : "block other" }, chosen && (fb - fa) * trackW >= 56 ? rowTexts(i)[r] : "");
+        Object.assign(blk.style, { left: pos(Math.max(lo, a)), width: `calc(${fb - fa} * (100% - ${THUMB}px) - 2px)` });
+        blocks.append(blk);
+      });
+    }
+
     const ms = clipMs(), over = ms > maxMs;
-    $("#meter-fill").style.width = `${Math.min(100, (ms / maxMs) * 100)}%`;
-    $("#meter-fill").classList.toggle("over", over);
-    $("#meter-text").textContent = `${(ms / 1000).toFixed(2)} s of ${(maxMs / 1000).toFixed(0)} s max` + (over ? " — too long" : "");
     const sum = summary();
     selSummary.textContent = sum.short + (over ? ` — over the ${maxMs / 1000} s limit` : "");
     selSummary.classList.toggle("over", over);
-    announceSoon(sum.long + (over ? `, which is over the ${maxMs / 1000} second limit` : ""));
+    if (!quiet) announceSoon(sum.long + (over ? `, which is over the ${maxMs / 1000} second limit` : ""));
     for (const b of ed.querySelectorAll('[data-action="preview"], #make-btn')) {
       if (!b.hasAttribute("data-unplayable")) b.disabled = over || b.dataset.busy === "1";
     }
-    if (capBox.dataset.range !== `${state.start}-${state.end}`) {
-      capBox.dataset.range = `${state.start}-${state.end}`;
-      for (const k of Object.keys(state.captions)) if (k < state.start || k > state.end) delete state.captions[k];
+    const key = `${state.start}.${state.startRow}-${state.end}.${state.endRow}`;
+    if (capBox.dataset.range !== key) {
+      capBox.dataset.range = key;
+      // a rewrite belongs to the rows it was made for: drop it when its line leaves or its chosen rows change
+      for (const k of Object.keys(state.captions).map(Number)) {
+        if (k < state.start || k > state.end || state.capRows[k] !== selectedRows(k).join("\n")) { delete state.captions[k]; delete state.capRows[k]; }
+      }
       renderCaptions();
+      loadStrip();
+      loadCapFrame();
     }
+    paintStrip();
+    paintOverlays();
   }
 
   // ---- render / preview
   function payload(extra = {}) {
     const fd = new FormData(form);
     return {
-      media_key: mediaKey, start_idx: state.start, end_idx: state.end,
+      media_key: mediaKey, start_idx: state.start, end_idx: state.end, start_row: state.startRow, end_row: state.endRow,
       start_ms: state.inMs, end_ms: state.outMs, captions: state.captions,
       fmt: fd.get("fmt"), width: Number(fd.get("width")), fps: Number(fd.get("fps")),
       burn_captions: fd.get("burn_captions") === "on", caption_size: form.elements.caption_size.value, ...extra,
@@ -388,7 +639,9 @@ function initEditor() {
     });
   });
 
-  if (state.inMs === null) select(state.start, state.end); else { render(); loadFrames(); }
+  setActive("in");
+  syncCaptions();
+  if (state.inMs === null) select(state.start, state.startRow, state.end, state.endRow); else { render(); loadFrames(); }
 }
 
 function initResult() {

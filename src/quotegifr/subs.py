@@ -89,6 +89,24 @@ class Caption:
     text: str
 
 
+def split_rows(text: str) -> list[str]:
+    """The rows of one subtitle line (a cue), in time order: top to bottom. The unit a clip can start or end on."""
+    rows = [r.strip() for r in text.split("\n") if r.strip()]
+    return rows or [text.strip()]
+
+
+def row_times(start_ms: int, end_ms: int, rows: list[str]) -> list[tuple[int, int]]:
+    """Estimated (start, end) of each row. A cue is timed as a whole, so its time is shared out in proportion to
+    the characters in each row. Kept in step with rowTimes() in static/app.js."""
+    weights = [max(1, len(r)) for r in rows]
+    total, span, acc, out = sum(weights), end_ms - start_ms, 0, []
+    for w in weights:
+        a = start_ms + round(span * acc / total)
+        acc += w
+        out.append((a, start_ms + round(span * acc / total)))
+    return out
+
+
 def sanitize_caption(text: str, max_len: int = 200) -> str:
     """Make user text safe for ASS: no override blocks or escape sequences."""
     text = text.replace("\r", "")[:max_len]

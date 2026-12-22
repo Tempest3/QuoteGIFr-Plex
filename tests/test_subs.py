@@ -49,3 +49,10 @@ def test_caption_sizes_follow_width_and_are_capped_by_height():
 def test_multiline_sdh_cue_is_removed():
     assert subs.clean_text("[ Bongo Drums,\nBullet Ricochets ]") == ""
     assert subs.clean_text("(GASPS\nLOUDLY) What?") == "What?"
+
+
+def test_rows_and_their_estimated_times():
+    assert subs.split_rows("- Hasta la vista.\n- Baby.") == ["- Hasta la vista.", "- Baby."]
+    assert subs.split_rows("one row") == ["one row"]
+    # time is shared by characters: 17 + 7 characters over 900 ms
+    assert subs.row_times(5000, 5900, ["- Hasta la vista.", "- Baby."]) == [(5000, 5638), (5638, 5900)]

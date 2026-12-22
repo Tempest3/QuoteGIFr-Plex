@@ -13,12 +13,12 @@
 
   <section class="panel">
     <h2>1 · Pick the lines</h2>
-    <p class="hint">Tap a line to extend the selection to it; tap an end of the selection to shrink it; tap a middle line to start over from it.</p>
+    <p class="hint">Tap a line to pick it. Use <strong>＋</strong> and <strong>−</strong> to add or drop rows at either end.</p>
     <button type="button" class="link more" data-action="more-before">↑ Load earlier lines</button>
-    <ol class="lines" id="lines" role="listbox" aria-multiselectable="true" aria-label="Subtitle lines">
+    <ol class="lines" id="lines" aria-label="Subtitle lines">
       {% for ln in lines %}
-      <li class="line" data-idx="{{ ln.idx }}" data-start-ms="{{ ln.start_ms }}" data-end-ms="{{ ln.end_ms }}" tabindex="0" role="option" aria-selected="false">
-        <span class="t">{{ ln.start_ms | ms }}</span><span class="x">{{ ln.text }}</span>
+      <li class="line" data-idx="{{ ln.idx }}" data-start-ms="{{ ln.start_ms }}" data-end-ms="{{ ln.end_ms }}">
+        <button type="button" class="pick" aria-pressed="false"><span class="t">{{ ln.start_ms | ms }}</span><span class="x">{% for r in ln.text | rows %}<span class="row">{{ r }}</span>{% endfor %}</span></button>
       </li>
       {% endfor %}
     </ol>
@@ -27,24 +27,37 @@
 
   <section class="panel">
     <h2>2 · Trim</h2>
-    <div class="meter"><div class="meter-fill" id="meter-fill"></div><span id="meter-text"></span></div>
+    <p class="hint">Drag the orange handles to start or end the clip earlier or later. The pictures follow as you drag.</p>
     <div class="trim">
-      <figure class="frame"><img id="frame-in" alt="first frame"><figcaption>First frame</figcaption></figure>
-      <figure class="frame"><img id="frame-out" alt="last frame"><figcaption>Last frame</figcaption></figure>
+      {% for which, name in (("in", "First frame"), ("out", "Last frame")) %}
+      <figure class="frame" data-frame="{{ which }}">
+        <div class="shot"><img id="frame-{{ which }}" alt="{{ name | lower }}"><div class="scrub" aria-hidden="true"></div><div class="cap-ov" aria-hidden="true"></div></div>
+        <figcaption>{{ name }}</figcaption>
+      </figure>
+      {% endfor %}
     </div>
-    {% for which, name in (("in", "Start"), ("out", "End")) %}
-    <div class="handle" data-handle="{{ which }}">
-      <label>{{ name }} <output id="{{ which }}-time"></output></label>
-      <input type="range" id="{{ which }}-range" step="10" aria-label="{{ name }} time">
-      <span class="nudges">
-        <button type="button" class="small" data-nudge="-100" aria-label="{{ name }}: 0.1 seconds earlier">−0.1s</button>
-        <button type="button" class="small" data-nudge="-42" aria-label="{{ name }}: one frame earlier">−1f</button>
-        <button type="button" class="small" data-nudge="42" aria-label="{{ name }}: one frame later">+1f</button>
-        <button type="button" class="small" data-nudge="100" aria-label="{{ name }}: 0.1 seconds later">+0.1s</button>
+    <div class="trimmer">
+      <div class="strip" id="strip">
+        <div class="cells" aria-hidden="true"></div>
+        <div class="dim dim-l" aria-hidden="true"></div><div class="dim dim-r" aria-hidden="true"></div>
+        <div class="win" aria-hidden="true"></div>
+        <div class="tick tick-in" aria-hidden="true"></div><div class="tick tick-out" aria-hidden="true"></div>
+        <input type="range" id="in-range" class="handle handle-in" step="10" aria-label="Clip start">
+        <input type="range" id="out-range" class="handle handle-out" step="10" aria-label="Clip end">
+      </div>
+      <div class="blocks" id="blocks" aria-hidden="true"></div>
+      <div class="strip-ends muted" aria-hidden="true"><span id="end-l"></span><span id="end-r"></span></div>
+    </div>
+    <p class="trim-desc"><span id="in-desc"></span><br><span id="out-desc"></span></p>
+    <div class="fine" role="group" aria-label="Fine-tune">
+      <span class="seg" role="radiogroup" aria-label="Which end to fine-tune">
+        <label><input type="radio" name="fine-which" value="in" checked><span>Start</span></label>
+        <label><input type="radio" name="fine-which" value="out"><span>End</span></label>
       </span>
+      <button type="button" class="small" data-nudge="-100">◀ 0.1 s</button>
+      <button type="button" class="small" data-nudge="100">0.1 s ▶</button>
+      <button type="button" class="link" data-action="reset-trim">Reset</button>
     </div>
-    {% endfor %}
-    <button type="button" class="link" data-action="reset-trim">Reset trim to the lines</button>
   </section>
 
   <section class="panel">
@@ -57,6 +70,10 @@
         {% endfor %}
       </div>
     </div>
+    <figure class="frame cap-preview" id="cap-preview">
+      <div class="shot"><img id="frame-cap" alt="a frame from the first line, with its caption"><div class="cap-ov" aria-hidden="true"></div></div>
+      <figcaption>How the caption will look</figcaption>
+    </figure>
     <details id="caption-edit">
       <summary>Edit the caption text <span class="muted">(optional)</span></summary>
       <div id="captions"></div>

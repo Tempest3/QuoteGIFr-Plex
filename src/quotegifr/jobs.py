@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import catalog, db, index, indexer, publish, render
+from . import catalog, db, index, indexer, publish, render, subs
 from .config import Settings
 from .pathmap import UnmappedPathError
 from .render import CaptionIn, Recipe, RenderError, render_clip
@@ -38,6 +38,8 @@ class ClipRequest:
     fmt: str = "gif"
     width: int = 480
     fps: int = 12
+    start_row: int = 0           # first row used of the first line (rows run top to bottom in time)
+    end_row: int | None = None   # last row used of the last line; None = its last row
     start_ms: int | None = None  # fine trim; defaults to first line start - pad_before
     end_ms: int | None = None    # fine trim; defaults to last line end + pad_after
     captions: dict[int, str] | None = None  # per-line caption text overrides, keyed by line idx
@@ -60,9 +62,16 @@ def build_recipe(conn: sqlite3.Connection, req: ClipRequest, max_clip_ms: int) -
     lines = index.context(conn, req.media_key, req.start_idx, 0, req.end_idx - req.start_idx)
     if not lines or lines[0].idx != req.start_idx or lines[-1].idx != req.end_idx:
         raise ValueError("those subtitle lines don't exist")
+    first_rows, last_rows = subs.split_rows(lines[0].text), subs.split_rows(lines[-1].text)
+    start_row = req.start_row
+    end_row = len(last_rows) - 1 if req.end_row is None else req.end_row
+    if not (0 <= start_row < len(first_rows) and 0 <= end_row < len(last_rows)) or (len(lines) == 1 and end_row < start_row):
+        raise ValueError("those rows of the subtitle lines don't exist")
     if req.start_ms is None or req.end_ms is None:
-        start = max(0, lines[0].start_ms - max(0, min(req.pad_before_ms, 3000)))
-        end = lines[-1].end_ms + max(0, min(req.pad_after_ms, 3000))
+        first_start = subs.row_times(lines[0].start_ms, lines[0].end_ms, first_rows)[start_row][0]
+        last_end = subs.row_times(lines[-1].start_ms, lines[-1].end_ms, last_rows)[end_row][1]
+        start = max(0, first_start - max(0, min(req.pad_before_ms, 3000)))
+        end = last_end + max(0, min(req.pad_after_ms, 3000))
     else:
         lo = max(0, lines[0].start_ms - TRIM_WINDOW_MS)
         hi = lines[-1].end_ms + TRIM_WINDOW_MS
@@ -72,17 +81,27 @@ def build_recipe(conn: sqlite3.Connection, req: ClipRequest, max_clip_ms: int) -
     if m["duration_ms"]:
         end = min(end, m["duration_ms"])
     # Only the selected lines: padding must not drag in a flash of the neighbouring line.
+    # A line's caption is the rows chosen from it, unless the user rewrote it. It's shown for the whole line's time
+    # (clipped to the clip), since the rows' own times are only estimates.
     overrides = req.captions or {}
     caps = []
-    for ln in lines:
-        text = overrides.get(ln.idx, ln.text)[:200]
+    for i, ln in enumerate(lines):
+        text = overrides.get(ln.idx, selected_text(ln.text, i == 0, i == len(lines) - 1, start_row, end_row))[:200]
         if text.strip():
             caps.append(CaptionIn(start_ms=ln.start_ms, end_ms=ln.end_ms, text=text, idx=ln.idx))
     recipe = Recipe(media_key=req.media_key, start_ms=start, end_ms=end, captions=caps,
                     burn_captions=req.burn_captions, caption_size=req.caption_size, fmt=req.fmt, width=req.width, fps=req.fps,
-                    source_lines=(req.start_idx, req.end_idx))
+                    source_lines=(req.start_idx, req.end_idx), source_rows=(start_row, end_row))
     recipe.check_limits(max_clip_ms, m["duration_ms"])
     return recipe
+
+
+def selected_text(text: str, first: bool, last: bool, start_row: int, end_row: int) -> str:
+    """The rows of one line that a selection covers, as caption text."""
+    rows = subs.split_rows(text)
+    lo = start_row if first else 0
+    hi = end_row if last else len(rows) - 1
+    return "\n".join(rows[lo:hi + 1])
 
 
 def create_render(conn: sqlite3.Connection, recipe: Recipe, user_id: int | None) -> str:

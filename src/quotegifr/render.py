@@ -51,8 +51,10 @@ class Recipe(BaseModel):
     width: int = 480
     fps: int = 12
     fmt: Format = "gif"
-    # Subtitle line range the clip was built from; lets the editor reopen it. Not used for rendering.
+    # Subtitle line range the clip was built from, and the first row of the first line and the last row of the last
+    # line; lets the editor reopen it. Not used for rendering.
     source_lines: tuple[int, int] | None = None
+    source_rows: tuple[int, int] | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "Recipe":
@@ -321,6 +323,28 @@ async def thumbnail(src: Path, t_ms: int, width: int, out: Path, timeout_s: int 
         return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *a.input_args(),
                 "-ss", f"{t_ms / 1000:.3f}", "-i", str(src),
                 "-map", "0:V:0", "-frames:v", "1", "-vf", chain, "-q:v", "4", str(tmp)]
+
+    await _run_with_fallback(cmd, accel, timeout_s)
+    tmp.replace(out)
+
+
+STRIP_STEP_MS = 250   # one filmstrip thumbnail every quarter second
+STRIP_WIDTH = 96      # thumbnail width in the strip
+
+
+async def filmstrip(src: Path, start_ms: int, count: int, out: Path, timeout_s: int = 30,
+                    accel: Accel = SOFTWARE) -> None:
+    """`count` small frames from start_ms, one every STRIP_STEP_MS, side by side in one JPEG. The editor's trimmer
+    shows them while a handle is dragged, so dragging needs no requests."""
+    info = await asyncio.to_thread(probe, src)
+    tmp = out.with_suffix(".part.jpg")
+
+    def cmd(a: Accel) -> list[str]:
+        chain = video_filters(info, STRIP_WIDTH, None, None, None, a)
+        chain = [f"fps={1000 // STRIP_STEP_MS}:round=down", *chain, f"tile={count}x1"]
+        return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *a.input_args(),
+                "-ss", f"{start_ms / 1000:.3f}", "-t", f"{count * STRIP_STEP_MS / 1000:.3f}", "-i", str(src),
+                "-map", "0:V:0", "-vf", ",".join(chain), "-frames:v", "1", "-q:v", "5", str(tmp)]
 
     await _run_with_fallback(cmd, accel, timeout_s)
     tmp.replace(out)

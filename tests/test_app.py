@@ -6,7 +6,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from quotegifr import db, index, subs
+from quotegifr import db, index, render, subs
 from quotegifr.config import Settings
 from quotegifr.main import create_app, highlight
 from conftest import SAMPLE_SRT
@@ -279,3 +279,40 @@ def test_editor_warns_about_dolby_vision_profile_5(tmp_path, monkeypatch):
             width=3840, height=2160, sar=1.0, hdr=True, duration_ms=6000, transfer="smpte2084", dv_profile=8))
         web._video_notes.clear()
         assert client.get("/api/media/1/video-notes").json() == {"warning": None}
+
+
+def test_rows_of_a_line_can_be_picked(tmp_path, sample_video):
+    app, s = _app(tmp_path, dev_auth_bypass=True, path_map=f"/data/movies:{sample_video.parent}")
+    _seed(s)
+    with TestClient(app) as client:
+        # only the second row of line 3: the caption is that row, and the clip starts just before it (estimated)
+        p = client.post("/api/previews", json={"media_key": 1, "start_idx": 3, "end_idx": 3, "start_row": 1})
+        assert p.status_code == 200, p.text
+        assert p.json()["start_ms"] == 5638 - 250
+        r = client.post("/api/renders", json={"media_key": 1, "start_idx": 2, "end_idx": 3, "end_row": 0, "fmt": "mp4"})
+        assert r.status_code == 202, r.text
+        rid = r.json()["id"]
+        assert _wait(client, rid)["status"] == "done"
+        page = client.get(f"/r/{rid}").text
+        assert "Hasta la vista" in page and "Baby" not in page
+        init = json.loads(html_lib.unescape(re.search(r'data-init="([^"]*)"',
+                                                      client.get("/clip/1/2", params={"from": rid}).text).group(1)))
+        assert (init["start_idx"], init["end_idx"], init["start_row"], init["end_row"]) == (2, 3, 0, 0)
+        assert init["captions"] == {}  # chosen rows are not caption edits
+        # rows that don't exist, or a backwards range inside one line
+        bad = {"media_key": 1, "start_idx": 3, "end_idx": 3}
+        assert client.post("/api/previews", json=bad | {"start_row": 2}).status_code == 422
+        assert client.post("/api/previews", json=bad | {"start_row": 1, "end_row": 0}).status_code == 422
+
+
+def test_filmstrip(tmp_path, sample_video):
+    app, s = _app(tmp_path, dev_auth_bypass=True, path_map=f"/data/movies:{sample_video.parent}")
+    _seed(s)
+    with TestClient(app) as client:
+        r = client.get("/api/media/1/strip", params={"start": 1000, "n": 8})
+        assert r.status_code == 200 and r.content[:2] == b"\xff\xd8"
+        assert (s.thumbs_dir / "1" / "strip_1000_8.jpg").exists()
+        assert client.get("/api/media/1/strip", params={"start": 1100, "n": 8}).status_code == 422
+        assert client.get("/api/media/1/strip", params={"start": 0, "n": 999}).status_code == 422
+    w = render.probe(s.thumbs_dir / "1" / "strip_1000_8.jpg").width
+    assert w == 8 * render.STRIP_WIDTH

@@ -21,7 +21,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import __version__, auth, db, indexer, janitor, jobs, publish, web
+from . import __version__, auth, db, indexer, janitor, jobs, publish, subs, web
 from .config import Settings
 from .index import HL_CLOSE, HL_OPEN
 from .plex import PlexClient
@@ -167,6 +167,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_age=30 * 24 * 3600,
     )
     app.mount("/static", StaticFiles(directory=PKG / "static"), name="static")
+    app.mount("/fonts", StaticFiles(directory=PKG / "fonts"), name="fonts")  # the caption font, for in-browser previews
 
     templates = Jinja2Templates(
         directory=PKG / "templates",
@@ -174,6 +175,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     templates.env.filters["highlight"] = highlight
     templates.env.filters["ms"] = fmt_ms
+    templates.env.filters["rows"] = subs.split_rows
     templates.env.globals["asset_version"] = asset_version
     app.state.templates = templates
 
