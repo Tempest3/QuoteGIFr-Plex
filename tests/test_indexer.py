@@ -60,8 +60,16 @@ def test_sync_index_and_incremental(conn, tmp_path):
     st = indexer.sync_library(conn, plex, s)
     assert plex.metadata_calls == 0 and st.fetched == 0
 
-    # same track, bumped updatedAt -> refetched but not re-downloaded
+    # same track, bumped updatedAt (e.g. "Refresh Metadata" after the sidecar was replaced under the same name,
+    # which keeps the stream id) -> the sidecar is read again
     plex.items[1] = md(1, updated=2)
+    plex.downloads.clear()
+    indexer.sync_library(conn, plex, s)
+    indexer.index_pending_plex(conn, plex, s)
+    assert plex.downloads == [10]
+
+    # an unknown earlier updatedAt (cleared by a migration) doesn't count as a change
+    conn.execute("UPDATE media SET plex_updated_at = NULL WHERE rating_key = 3")
     plex.downloads.clear()
     indexer.sync_library(conn, plex, s)
     indexer.index_pending_plex(conn, plex, s)
@@ -148,3 +156,14 @@ def test_in_window():
     assert indexer.in_window("22:00-04:00", at(23)) and indexer.in_window("22:00-04:00", at(1))
     assert not indexer.in_window("22:00-04:00", at(12))
     assert indexer.in_window("", at(12))
+
+
+def test_embedded_track_is_not_reextracted_for_a_metadata_refresh(conn, tmp_path):
+    emb = {"streamType": 3, "id": 70, "codec": "srt", "languageCode": "eng", "index": 2}
+    plex = FakePlex([md(7, streams=[emb])])
+    s = settings(tmp_path)
+    indexer.sync_library(conn, plex, s)
+    conn.execute("UPDATE media SET sub_status = 'indexed' WHERE rating_key = 7")  # as if extracted
+    plex.items[7] = md(7, updated=2, streams=[emb])
+    indexer.sync_library(conn, plex, s)
+    assert conn.execute("SELECT sub_status FROM media WHERE rating_key = 7").fetchone()[0] == "indexed"

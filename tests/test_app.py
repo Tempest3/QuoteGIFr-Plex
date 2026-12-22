@@ -194,6 +194,25 @@ def test_editor_trim_captions_preview_and_reopen(tmp_path, sample_video):
         assert init["caption_size"] == "l"
         assert client.post("/api/previews", json=body | {"caption_size": "xl"}).status_code == 422
 
+        # the subtitle was re-read with an extra line at the start, so the old line numbers are off by one:
+        # the lines are found again by time, and the edits (made to the old text) are dropped
+        c = db.connect(s.db_path)
+        index.replace_lines(c, 1, [subs.Line(0, 0, 400, "New first line")]
+                            + [subs.Line(ln.idx + 1, ln.start_ms, ln.end_ms, ln.text)
+                               for ln in subs.parse(SAMPLE_SRT, fmt="srt")])
+        html = client.get(f"/clip/1/1", params={"from": rid}).text
+        init = json.loads(html_lib.unescape(re.search(r'data-init="([^"]*)"', html).group(1)))
+        assert (init["start_idx"], init["end_idx"]) == (2, 3)
+        assert (init["in_ms"], init["out_ms"]) == (1900, 4500) and init["captions"] == {}
+
+        # re-timed far away: lines at the clip's time are used, and the trim starts afresh
+        index.replace_lines(c, 1, [subs.Line(ln.idx, ln.start_ms + 60000, ln.end_ms + 60000, ln.text)
+                                   for ln in subs.parse(SAMPLE_SRT, fmt="srt")])
+        c.close()
+        html = client.get(f"/clip/1/1", params={"from": rid}).text
+        init = json.loads(html_lib.unescape(re.search(r'data-init="([^"]*)"', html).group(1)))
+        assert init["start_idx"] == 0 and init["in_ms"] is None
+
 
 def test_clip_page_end_param_and_nav(tmp_path):
     app, s = _app(tmp_path, dev_auth_bypass=True)

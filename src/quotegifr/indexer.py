@@ -175,7 +175,7 @@ def _upsert(conn: sqlite3.Connection, item: Item, langs: list[str], existed: boo
             settings: Settings | None = None) -> str:
     choice = choose_subtitle(item.streams, langs)
     prev = conn.execute(
-        "SELECT sub_stream_id, sub_status FROM media WHERE rating_key = ?", (item.rating_key,)
+        "SELECT sub_stream_id, sub_status, plex_updated_at FROM media WHERE rating_key = ?", (item.rating_key,)
     ).fetchone()
     problem = _video_problem(settings, item)
     playable = 0 if problem else 1
@@ -196,7 +196,12 @@ def _upsert(conn: sqlite3.Connection, item: Item, langs: list[str], existed: boo
                     sub_stream_index=choice.stream_index, sub_codec=choice.codec,
                     sub_lang=choice.lang, sub_hi=int(choice.hearing_impaired))
         same_track = prev is not None and prev["sub_stream_id"] == choice.stream_id
-        if same_track and prev["sub_status"] == "indexed":
+        # A sidecar replaced under the same file name keeps its Plex stream id, and Plex reports no size or date
+        # for it. After "Refresh Metadata" only updatedAt moves, so re-read the (small) file then. Embedded tracks
+        # are skipped: their contents can only change with the video file, which gives new stream ids.
+        refreshed = (choice.source == "plex" and prev is not None and prev["plex_updated_at"] is not None
+                     and prev["plex_updated_at"] != item.updated_at)
+        if same_track and prev["sub_status"] == "indexed" and not refreshed:
             outcome = "unchanged"
         else:
             cols.update(sub_status="pending", sub_error=None)

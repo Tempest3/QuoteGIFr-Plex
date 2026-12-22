@@ -202,6 +202,36 @@ def api_episodes(show_key: int, season: int, conn=Depends(get_db), user=Depends(
 CONTEXT_LINES = 6
 
 
+def _reopen_lines(conn, media_key: int, r: dict, idx: int) -> tuple[list, bool]:
+    """The subtitle lines a saved clip was made from, and whether they had to be found again by time.
+
+    A clip stores line numbers, but the subtitle may have been re-read since (a replaced or re-timed file), and
+    then those numbers point at other lines. Each caption also keeps its line's times, so if those no longer
+    match, take the lines that now sit at the same place in the video.
+    """
+    sel = r.get("source_lines") or [idx, idx]
+    lines = index.context(conn, media_key, sel[0], 0, sel[1] - sel[0])
+    now = {ln.idx: (ln.start_ms, ln.end_ms) for ln in lines}
+    caps = [c for c in r.get("captions", []) if c.get("idx") is not None]
+    if (len(lines) == sel[1] - sel[0] + 1
+            and all(now.get(c["idx"]) == (c["start_ms"], c["end_ms"]) for c in caps)):
+        return lines, False
+    # The span the old lines covered. Blanked lines left no caption and so no times: then widen it to the trim.
+    lo = min((c["start_ms"] for c in caps), default=r["start_ms"])
+    hi = max((c["end_ms"] for c in caps), default=r["end_ms"])
+    if len(caps) < sel[1] - sel[0] + 1:
+        lo, hi = min(lo, r["start_ms"]), max(hi, r["end_ms"])
+    found = index.lines_between(conn, media_key, lo, hi)
+    # Drop lines that only graze the span: keep those with at least half their own length inside it.
+    inside = [ln for ln in found if 2 * (min(ln.end_ms, hi) - max(ln.start_ms, lo)) >= ln.end_ms - ln.start_ms]
+    found = inside or found
+    if not found:  # nothing at that time any more: the line nearest the clip's start
+        row = conn.execute("SELECT idx FROM sub_lines WHERE media_key = ? ORDER BY ABS(start_ms - ?) LIMIT 1",
+                           (media_key, r["start_ms"])).fetchone()
+        found = index.context(conn, media_key, row["idx"], 0, 0) if row else []
+    return found[:41], True
+
+
 @router.get("/clip/{media_key}/{idx}", response_class=HTMLResponse)
 def clip_page(request: Request, media_key: int, idx: int, end: int | None = None, src: str | None = Query(None, alias="from"),
               conn=Depends(get_db), user=Depends(require_user), settings: Settings = Depends(get_settings)):
@@ -214,23 +244,27 @@ def clip_page(request: Request, media_key: int, idx: int, end: int | None = None
         row = conn.execute("SELECT recipe_json FROM renders WHERE id = ? AND media_key = ?", (src, media_key)).fetchone()
         if row:
             r = json.loads(row["recipe_json"])
-            sel = r.get("source_lines") or [idx, idx]
-            lines_sel = index.context(conn, media_key, sel[0], 0, sel[1] - sel[0])
-            rows = r.get("source_rows") or [0, None]
+            lines_sel, moved = _reopen_lines(conn, media_key, r, idx)
+            sel = [lines_sel[0].idx, lines_sel[-1].idx] if lines_sel else [idx, idx]
             last_rows = len(subs.split_rows(lines_sel[-1].text)) - 1 if lines_sel else 0
+            rows = [0, None] if moved else (r.get("source_rows") or [0, None])
             rows = [rows[0], last_rows if rows[1] is None else rows[1]]
-            by_idx = {c.get("idx"): c["text"] for c in r.get("captions", [])}
             overrides = {}
-            for i, ln in enumerate(lines_sel):
-                text = by_idx.get(ln.idx, "")  # a missing selected line was blanked
-                if text != jobs.selected_text(ln.text, i == 0, i == len(lines_sel) - 1, *rows)[:200]:
-                    overrides[str(ln.idx)] = text
+            if not moved:  # rewritten captions belong to the old lines; after a re-read, start from the new text
+                by_idx = {c.get("idx"): c["text"] for c in r.get("captions", [])}
+                for i, ln in enumerate(lines_sel):
+                    text = by_idx.get(ln.idx, "")  # a missing selected line was blanked
+                    if text != jobs.selected_text(ln.text, i == 0, i == len(lines_sel) - 1, *rows)[:200]:
+                        overrides[str(ln.idx)] = text
             init = {
                 "start_idx": sel[0], "end_idx": sel[1], "start_row": rows[0], "end_row": rows[1],
                 "in_ms": r["start_ms"], "out_ms": r["end_ms"],
                 "fmt": r["fmt"], "width": r["width"], "fps": r["fps"], "burn_captions": r["burn_captions"],
                 "caption_size": r.get("caption_size", "m"), "captions": overrides,
             }
+            if lines_sel and not (lines_sel[0].start_ms - jobs.TRIM_WINDOW_MS <= r["start_ms"]
+                                  and r["end_ms"] <= lines_sel[-1].end_ms + jobs.TRIM_WINDOW_MS):
+                init["in_ms"] = init["out_ms"] = None  # the old trim is too far from the lines now; start afresh
     elif end is not None and idx <= end <= idx + 40:
         init["end_idx"] = end
     lines = index.context(conn, media_key, init["start_idx"], CONTEXT_LINES,
