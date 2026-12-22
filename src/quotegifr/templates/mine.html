@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}My clips · QuoteGIFr{% endblock %}
+{% block content %}
+<h1>My clips</h1>
+{% if clips %}
+<ul class="my-clips">
+  {% for c in clips %}
+  <li>
+    <a class="thumb" href="/r/{{ c.id }}" tabindex="-1" aria-hidden="true">
+      {% if c.thumb and c.fmt == "mp4" %}<video src="{{ c.thumb }}" muted playsinline preload="metadata"></video>
+      {% elif c.thumb %}<img src="{{ c.thumb }}" alt="" loading="lazy" decoding="async">
+      {% else %}<span class="nothumb">{{ c.fmt | upper }}</span>{% endif %}
+    </a>
+    <div class="info">
+      <a class="q" href="/r/{{ c.id }}">“{{ c.quote or "(no caption)" }}”</a>
+      <span class="muted">{{ c.label }}</span>
+      <span class="muted small">Made {{ c.made }} · {{ c.views }} view{{ "s" if c.views != 1 }}{% if c.status == "error" %} · failed{% elif c.status != "done" %} · {{ c.status }}{% endif %}</span>
+    </div>
+    {% if c.status == "done" %}<button type="button" class="secondary" data-action="copy" data-url="{{ c.link }}">Copy link</button>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% if more %}<p class="muted">Showing your newest 200 clips.</p>{% endif %}
+{% else %}
+<p class="muted">No clips yet. Find a line, then press <strong>Make it</strong>; your clips will be listed here.</p>
+{% endif %}
+{% endblock %}

@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{% if q %}{{ q }} · {% endif %}QuoteGIFr{% endblock %}
 {% block content %}
+<h1 class="visually-hidden">QuoteGIFr: find a quote</h1>
+{% if first_visit and not q %}<p class="intro">Find a line from any movie or show, make a GIF of it, and paste it into a chat.</p>{% endif %}
 <form class="search" method="get" action="/" id="search-form" data-remember-search="{{ 'yes' if q or (browse and browse.kind == 'transcript') else '' }}">
   <input type="hidden" name="movie" value="{{ scope.movie or '' }}">
   <input type="hidden" name="show" value="{{ scope.show or '' }}">
@@ -11,7 +13,11 @@
     <span class="scope-label">Search in</span>
     {% if scope_info %}
       <span class="crumbs">
-        {% for p in scope_info.parts %}<span class="crumb">{{ p }}</span>{% endfor %}
+        {#- Each level above the current one is a link back to it: show › season › episode. -#}
+        {% for p in scope_info.parts %}
+          {%- set href = ("/?show=" ~ scope.show) if loop.index == 1 else ("/?show=" ~ scope.show ~ "&season=" ~ scope.season) -%}
+          {%- if scope.show and not loop.last %}<a class="crumb" href="{{ href }}">{{ p }}</a>{% else %}<span class="crumb" aria-current="page">{{ p }}</span>{% endif -%}
+        {% endfor %}
       </span>
       <button type="button" class="link" data-action="clear-scope">✕ everything</button>
       {% if scope.show %}
@@ -57,7 +63,7 @@
         {% if h.label != ns.group %}
           {% if ns.group is not none %}</ul></section>{% endif %}
           {% set ns.group = h.label %}
-          <section class="hit-group"><h3>{{ h.label }}</h3><ul>
+          <section class="hit-group"><h2>{{ h.label }}</h2><ul>
         {% endif %}
         <li>
           <a class="hit" href="/clip/{{ h.media_key }}/{{ h.idx }}">

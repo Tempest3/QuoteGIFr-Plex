@@ -95,6 +95,7 @@ def search_page(
     return _templates(request).TemplateResponse(request, "search.html", {
         "q": q, "scope": scope, "scope_info": scope_info, "hits": hits[:PAGE], "page": page, "more": more,
         "broad": broad, "browse": browse, "tab": tab, "tabs": tabs,
+        "first_visit": conn.execute("SELECT 1 FROM renders WHERE user_id IS ? LIMIT 1", (user.get("plex_id"),)).fetchone() is None,
     })
 
 
@@ -577,6 +578,33 @@ async def result_file(rid: str, fmt: str, request: Request, download: bool = Fal
                             headers={"Cache-Control": "public, max-age=86400"})
     # Not immutable: once the clip is published this URL redirects to R2 instead.
     return FileResponse(path, media_type=jobs.MEDIA_TYPES[fmt], headers={"Cache-Control": "public, max-age=3600"})
+
+
+MY_CLIPS_LIMIT = 200
+
+
+@router.get("/mine", response_class=HTMLResponse)
+def my_clips(request: Request, conn=Depends(get_db), user=Depends(require_user)):
+    """The signed-in user's clips, newest first, each with its link to copy."""
+    settings: Settings = request.app.state.settings
+    rows = conn.execute(
+        "SELECT r.*, json_extract(r.recipe_json, '$.fmt') AS fmt, m.kind, m.title, m.year, m.show_title, m.season,"
+        " m.episode FROM renders r LEFT JOIN media m ON m.rating_key = r.media_key"
+        " WHERE r.user_id IS ? ORDER BY r.created_at DESC LIMIT ?", (user.get("plex_id"), MY_CLIPS_LIMIT + 1)).fetchall()
+    clips = []
+    for row in rows[:MY_CLIPS_LIMIT]:
+        recipe = json.loads(row["recipe_json"])
+        local = f"/r/{row['id']}.{row['fmt']}"
+        # Only show a picture that's ready: loading one that was cleared would re-render it.
+        ready = row["status"] == "done" and (row["published_url"] or jobs.output_path(settings, row["id"], row["fmt"]).exists())
+        clips.append({
+            "id": row["id"], "fmt": row["fmt"], "status": row["status"], "made": row["created_at"][:10],
+            "views": row["hit_count"], "label": catalog.label(row) if row["kind"] else "a title no longer in the library",
+            "quote": " ".join(c["text"].replace("\n", " ") for c in recipe.get("captions", [])),
+            "thumb": ((row["published_url"] or local) + "?from=page") if ready else None,
+            "link": _file_link(request, row),
+        })
+    return _templates(request).TemplateResponse(request, "mine.html", {"clips": clips, "more": len(rows) > MY_CLIPS_LIMIT})
 
 
 @router.get("/r/{rid}", response_class=HTMLResponse)

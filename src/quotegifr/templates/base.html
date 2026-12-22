@@ -13,11 +13,14 @@
     {% block nav %}{% endblock %}
     {% set me_ = current_user %}
     {% if me_ %}
-    <div class="user">
-      {% if me_.is_admin %}<a href="/admin">Admin{% if me_.pending %} <span class="badge">{{ me_.pending }} waiting</span>{% endif %}</a>{% endif %}
-      <span class="muted">{{ me_.username }}</span>
-      {% if me_.plex_id %}<form method="post" action="/logout"><button class="link" type="submit">Sign out</button></form>{% endif %}
-    </div>
+    <details class="menu account">
+      <summary>{{ me_.username }}{% if me_.pending %} <span class="badge">{{ me_.pending }} waiting</span>{% endif %} <span aria-hidden="true">▾</span></summary>
+      <div class="menu-body">
+        <a href="/mine">My clips</a>
+        {% if me_.is_admin %}<a href="/admin">Admin{% if me_.pending %} · {{ me_.pending }} waiting{% endif %}</a>{% endif %}
+        {% if me_.plex_id %}<form method="post" action="/logout"><button type="submit">Sign out</button></form>{% endif %}
+      </div>
+    </details>
     {% endif %}
   </header>
   <main>

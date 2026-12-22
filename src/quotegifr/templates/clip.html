@@ -62,7 +62,7 @@
       </span>
       <button type="button" class="small" data-nudge="-100">◀ 0.1 s</button>
       <button type="button" class="small" data-nudge="100">0.1 s ▶</button>
-      <button type="button" class="link" data-action="reset-trim">Reset</button>
+      <button type="button" class="small" data-action="reset-trim">Reset</button>
     </div>
   </section>
 
@@ -86,25 +86,37 @@
     </details>
   </section>
 
-  <form class="panel options" id="render-form">
-    <label>Format
-      <select name="fmt"><option value="gif">GIF</option><option value="mp4">MP4 (smallest)</option><option value="webp">WebP</option></select>
-    </label>
-    <label>Width
-      <select name="width"><option>320</option><option>480</option><option>640</option></select>
-    </label>
-    <label>FPS
-      <select name="fps"><option>10</option><option>12</option><option>15</option></select>
-    </label>
+  <form class="panel" id="render-form">
+    <details class="out-settings">
+      <summary><h2>4 · Output</h2> <span class="muted" id="out-summary"></span> <span class="change">Change</span></summary>
+      <div class="options">
+        <label>Format
+          <select name="fmt"><option value="gif">GIF (works everywhere)</option><option value="mp4">MP4 video (smallest, best on Discord)</option><option value="webp">WebP (small, newer apps)</option></select>
+        </label>
+        <label>Size
+          <select name="width"><option value="320">Small (320 px)</option><option value="480">Standard (480 px)</option><option value="640">Sharp (640 px)</option></select>
+        </label>
+        <label>Smoothness
+          <select name="fps"><option value="10">Lighter file (10 fps)</option><option value="12">Standard (12 fps)</option><option value="15">Smoother (15 fps)</option></select>
+        </label>
+      </div>
+    </details>
   </form>
-  <div class="status" id="render-status" aria-live="polite"></div>
 
   {# Always in view at the bottom of the screen: what's selected, and the two actions. #}
   <div class="action-bar" id="action-bar">
+    {# The preview (and render progress or errors) docks here, next to whatever is being adjusted. #}
+    <div class="dock" id="dock" hidden>
+      <div class="dock-head">
+        <span class="dock-title" id="dock-title">Preview</span>
+        <span class="dock-stale" id="dock-stale" hidden>Out of date, press Preview again</span>
+        <button type="button" class="link" data-action="dock-toggle" aria-expanded="true" aria-controls="render-status">Hide</button>
+      </div>
+      <div class="status" id="render-status" aria-live="polite"></div>
+    </div>
     <div class="bar-text">
       <span id="sel-summary"></span>
       <span class="bar-msg" id="bar-msg" hidden></span>
-      <button type="button" class="link" data-action="show-status" hidden>View preview ↓</button>
     </div>
     <span class="actions">
       <button type="button" class="secondary" data-action="preview" {% if not m.playable %}disabled data-unplayable{% endif %}>Preview</button>

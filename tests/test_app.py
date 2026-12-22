@@ -199,7 +199,7 @@ def test_clip_page_end_param_and_nav(tmp_path):
         html = client.get("/clip/1/0", params={"end": 2}).text
         init = json.loads(html_lib.unescape(re.search(r'data-init="([^"]*)"', html).group(1)))
         assert (init["start_idx"], init["end_idx"]) == (0, 2)
-        assert 'data-role="back-to-results"' in html and ">New search<" in html
+        assert 'data-role="back-to-results"' in html and ">New search<" not in html  # the logo goes home
         assert client.get("/clip/1/77").status_code == 404
 
 
@@ -212,12 +212,12 @@ def test_browse_grids_and_transcript(tmp_path):
         c.execute("UPDATE media SET season_key = 200 + season WHERE kind = 'episode'")
     with TestClient(app) as client:
         movies = client.get("/").text
-        assert 'href="/?movie=1#browse"' in movies and "/art/1/poster.jpg" in movies
-        assert 'href="/?show=100#browse"' in client.get("/?tab=shows").text
+        assert 'href="/?movie=1"' in movies and "/art/1/poster.jpg" in movies
+        assert 'href="/?show=100"' in client.get("/?tab=shows").text
         assert 'href="/?tab=shows" data-keep-scroll' in movies  # tabs must not jump to an anchor
         seasons = client.get("/?show=100").text
         assert "/art/201/poster.jpg" in seasons and "/art/205/poster.jpg" in seasons
-        assert 'href="/?show=100&season=5#browse"' in seasons.replace("&amp;", "&")
+        assert 'href="/?show=100&season=5"' in seasons.replace("&amp;", "&")
         eps = client.get("/?show=100&season=5").text
         assert "/art/12/still.jpg" in eps and "/art/10/still.jpg" not in eps
         tr = client.get("/?show=100&season=5&episode=12").text
@@ -316,3 +316,28 @@ def test_filmstrip(tmp_path, sample_video):
         assert client.get("/api/media/1/strip", params={"start": 0, "n": 999}).status_code == 422
     w = render.probe(s.thumbs_dir / "1" / "strip_1000_8.jpg").width
     assert w == 8 * render.STRIP_WIDTH
+
+
+def test_my_clips_home_intro_and_failed_render(tmp_path):
+    app, s = _app(tmp_path, dev_auth_bypass=True)
+    _seed(s)
+    with TestClient(app) as client:
+        home = client.get("/").text
+        assert 'class="intro"' in home and "<h1" in home  # explained until the first clip
+        assert 'href="/mine"' in home and ">New search<" not in home  # account menu, one header
+        assert "No clips yet" in client.get("/mine").text
+
+        c = db.connect(s.db_path)
+        rid = __import__("uuid").uuid4().hex
+        recipe = {"fmt": "gif", "source_lines": [1, 1], "captions": [{"text": "Hasta la vista,\nbaby."}]}
+        with c:
+            c.execute("INSERT INTO renders (id, user_id, media_key, start_ms, end_ms, recipe_json, status, error)"
+                      " VALUES (?, NULL, 1, 0, 1000, ?, 'error', 'ffmpeg broke')", (rid, json.dumps(recipe)))
+        c.close()
+
+        mine = client.get("/mine").text
+        assert "Hasta la vista, baby." in mine and "Robot Movie" in mine and "failed" in mine
+        assert 'data-action="copy"' not in mine  # nothing to copy from a failed clip
+        assert 'class="intro"' not in client.get("/").text
+        page = client.get(f"/r/{rid}").text
+        assert "Rendering failed" in page and "Back to the editor" in page and f"/clip/1/1?from={rid}" in page

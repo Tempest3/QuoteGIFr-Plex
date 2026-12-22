@@ -192,6 +192,14 @@ function initEditor() {
   form.elements.fps.value = String(init.fps || 12);
   form.elements.burn_captions.checked = init.burn_captions ?? true;
   form.elements.caption_size.value = init.caption_size || "m";
+  // the folded "Output" section says what it's set to
+  const outSummary = () => {
+    const fmt = { gif: "GIF", mp4: "MP4 video", webp: "WebP" }[form.elements.fmt.value];
+    const size = { 320: "small", 480: "standard size", 640: "sharp" }[form.elements.width.value];
+    $("#out-summary").textContent = `${fmt}, ${size}, ${form.elements.fps.value} fps`;
+  };
+  for (const n of ["fmt", "width", "fps"]) form.elements[n].addEventListener("change", outSummary);
+  outSummary();
   // captions off: no size choice, and the text editors are hidden and disabled
   const captionsOn = () => form.elements.burn_captions.checked;
   function syncCaptions() {
@@ -603,6 +611,7 @@ function initEditor() {
 
   function render({ quiet = false } = {}) {
     paintSelection();
+    checkStale();
 
     // trimmer
     const [lo, hi] = bounds();
@@ -684,30 +693,51 @@ function initEditor() {
     barMessage("");
     try { await fn(); } catch (err) {
       const msg = String(err.message || err);
-      status.replaceChildren(el("p", { className: "notice" }, msg));
+      showDock(msg.length < 80 ? "Problem" : "Something went wrong", el("p", { className: "notice" }, msg));
       barMessage(msg); announce(msg);
     }
     finally { btn.dataset.busy = ""; btn.textContent = old; render(); }
   }
+  // The dock in the bottom bar: the preview stays in view while the lines and trim are adjusted (nothing scrolls).
+  // "Hide" folds it to one line; once the selection or settings change, it says the preview is out of date.
+  const dock = $("#dock"), dockToggle = $('[data-action="dock-toggle"]', dock);
+  var previewedFor = null;  // var: render() may check it before this line has run
+  function foldDock(folded) {
+    dock.classList.toggle("folded", folded);
+    dockToggle.textContent = folded ? "Show" : "Hide";
+    dockToggle.setAttribute("aria-expanded", String(!folded));
+    for (const v of dock.querySelectorAll("video")) folded ? v.pause() : v.play().catch(() => {});
+  }
+  function showDock(title, ...nodes) {
+    $("#dock-title").textContent = title;
+    status.replaceChildren(...nodes);
+    dock.hidden = false;
+    foldDock(false);
+    checkStale();
+  }
+  function checkStale() {
+    const stale = previewedFor != null && JSON.stringify(payload()) !== previewedFor;
+    $("#dock-stale").hidden = !stale;
+    $("#dock").classList.toggle("stale", stale);
+  }
+  dockToggle.addEventListener("click", () => foldDock(!dock.classList.contains("folded")));
+  ed.addEventListener("input", checkStale);
+  ed.addEventListener("change", checkStale);
   $('[data-action="preview"]', ed).addEventListener("click", (e) => busy(e.currentTarget, "Previewing…", async () => {
-    status.replaceChildren(el("p", { className: "spinner" }, "Making a quick preview…"));
-    const p = await post("/api/previews", payload());
-    status.replaceChildren(el("video", { src: p.url, autoplay: true, loop: true, muted: true, playsInline: true, className: "preview" }),
-                          el("p", { className: "hint" }, "Low-resolution preview. Make it when the timing looks right."));
-    announce("Preview ready, below the options.");
-    // The preview appears under the options; if that's off screen, offer a way there (no automatic jump).
-    const r = status.getBoundingClientRect();
-    showStatus.hidden = r.top < innerHeight - $("#action-bar").offsetHeight;
+    previewedFor = null;
+    showDock("Preview", el("p", { className: "spinner" }, "Making a quick preview…"));
+    const body = payload();
+    const p = await post("/api/previews", body);
+    previewedFor = JSON.stringify(body);
+    showDock("Preview", el("video", { src: p.url, autoplay: true, loop: true, muted: true, playsInline: true, className: "preview" }),
+             el("p", { className: "hint" }, "Low resolution. Make it when the timing looks right."));
+    announce("Preview ready, at the bottom of the screen.");
   }));
-  const showStatus = $('[data-action="show-status"]', ed);
-  showStatus.addEventListener("click", () => { status.scrollIntoView({ behavior: "smooth", block: "center" }); showStatus.hidden = true; });
-  addEventListener("scroll", () => {
-    if (!showStatus.hidden && status.getBoundingClientRect().top < innerHeight - $("#action-bar").offsetHeight) showStatus.hidden = true;
-  }, { passive: true });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     busy($("#make-btn"), "Rendering…", async () => {
-      status.replaceChildren(el("p", { className: "spinner" }, "Rendering…"));
+      previewedFor = null;
+      showDock("Making it", el("p", { className: "spinner" }, "Rendering…"));
       const body = await post("/api/renders", payload());
       const s = await poll(body.id, () => {});
       if (s.status === "error") throw new Error(s.error || "render failed");
@@ -731,7 +761,15 @@ function initResult() {
         showMedia(box, s);
         if (s.link) { $("#file-link").value = s.link; $("#linkbox").hidden = false; }
       }
-      else box.replaceChildren(el("p", { className: "notice" }, "Rendering failed: " + (s.error || "unknown error")));
+      else {
+        box.replaceChildren(el("p", { className: "notice" }, "Rendering failed: " + (s.error || "unknown error")));
+        if (res.dataset.edit) {
+          const p = el("p", { className: "actions" });
+          p.append(el("a", { className: "button", href: res.dataset.edit }, "Back to the editor"),
+                   el("span", { className: "muted" }, "Your lines and settings are kept there; press Make it to try again."));
+          box.append(p);
+        }
+      }
     }).catch(() => {});
   }
 }

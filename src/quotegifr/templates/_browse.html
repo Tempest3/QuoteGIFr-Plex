@@ -19,7 +19,7 @@
   <ul class="grid posters" data-role="grid">
     {% for it in b.entries %}
     <li data-title="{{ it.title | lower }}" class="{{ '' if it.searchable else 'no-subs' }}">
-      <a href="/?{{ 'movie' if b.kind == 'movies' else 'show' }}={{ it.key }}#browse">
+      <a href="/?{{ 'movie' if b.kind == 'movies' else 'show' }}={{ it.key }}">
         <img src="/art/{{ it.key }}/poster.jpg" alt="" loading="{{ 'eager' if loop.index <= 18 else 'lazy' }}" decoding="async" width="200" height="300">
         <span class="cap">{{ it.title }}</span>
         <span class="sub">{% if b.kind == "movies" %}{{ it.year or "" }}{% else %}{{ it.seasons }} season{{ "s" if it.seasons != 1 }}{% endif %}{% if not it.searchable %} · no subtitles{% endif %}</span>
@@ -37,7 +37,7 @@
   <ul class="grid posters">
     {% for it in b.entries %}
     <li class="{{ '' if it.searchable else 'no-subs' }}">
-      <a href="/?show={{ scope.show }}&season={{ it.season }}#browse">
+      <a href="/?show={{ scope.show }}&season={{ it.season }}">
         {% if it.key %}<img src="/art/{{ it.key }}/poster.jpg" alt="" loading="{{ 'eager' if loop.index <= 18 else 'lazy' }}" decoding="async" width="200" height="300">{% else %}<span class="noart"></span>{% endif %}
         <span class="cap">{{ "Specials" if it.season == 0 else "Season " ~ it.season }}</span>
         <span class="sub">{{ it.episodes }} episode{{ "s" if it.episodes != 1 }}{% if it.searchable < it.episodes %} · {{ it.episodes - it.searchable }} without subtitles{% endif %}</span>
@@ -51,7 +51,7 @@
   <ul class="grid stills">
     {% for it in b.entries %}
     <li class="{{ '' if it.searchable else 'no-subs' }}">
-      <a href="/?show={{ scope.show }}&season={{ scope.season }}&episode={{ it.key }}#browse">
+      <a href="/?show={{ scope.show }}&season={{ scope.season }}&episode={{ it.key }}">
         <img src="/art/{{ it.key }}/still.jpg" alt="" loading="{{ 'eager' if loop.index <= 18 else 'lazy' }}" decoding="async" width="400" height="225">
         <span class="cap"><span class="epno">{{ it.episode or "–" }}</span> {{ it.title }}</span>
         {% if not it.searchable %}<span class="sub">no subtitles</span>{% elif not it.playable %}<span class="sub">video unusable</span>{% endif %}
@@ -81,7 +81,7 @@
     {% endfor %}
   </ol>
   {% if b.lines | length < b.total %}
-    <p><a href="{{ request.url.include_query_params(full=1) }}#browse">Show all {{ b.total }} lines</a></p>
+    <p><a href="{{ request.url.include_query_params(full=1) }}" data-keep-scroll>Show all {{ b.total }} lines</a></p>
   {% endif %}
   {% endif %}
 {% endif %}
