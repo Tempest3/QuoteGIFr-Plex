@@ -42,6 +42,7 @@ class IndexStats:
     indexed: int = 0
     failed: int = 0
     lines: int = 0
+    missing: int = 0  # titles asked for that Plex no longer has
     seconds: float = 0.0
     errors: list[str] = field(default_factory=list)
 
@@ -286,9 +287,12 @@ def _index_rows(conn, plex: PlexClient, rows: list, workers: int, progress: Prog
     return gone
 
 
-def _upsert_from_plex(conn: sqlite3.Connection, plex: PlexClient, settings: Settings, keys: list[int]) -> int:
-    """Fetch these titles' full details from Plex and store them (new subtitle track included). Returns how many."""
-    n = 0
+def _upsert_from_plex(conn: sqlite3.Connection, plex: PlexClient, settings: Settings, keys: list[int]) -> set[int]:
+    """Fetch these titles' full details from Plex and store them (new subtitle track included).
+
+    Returns the keys Plex still has.
+    """
+    found = set()
     for i in range(0, len(keys), 100):
         batch = plex.metadata(keys[i:i + 100])
         with conn:
@@ -296,8 +300,8 @@ def _upsert_from_plex(conn: sqlite3.Connection, plex: PlexClient, settings: Sett
                 item = Item.from_metadata(md)
                 if item.kind in ("movie", "episode"):
                     _upsert(conn, item, settings.sub_lang_list, existed=True, settings=settings)
-                    n += 1
-    return n
+                    found.add(item.rating_key)
+    return found
 
 
 def reread_subtitles(conn: sqlite3.Connection, plex: PlexClient, settings: Settings, keys: list[int]) -> IndexStats:
@@ -305,12 +309,17 @@ def reread_subtitles(conn: sqlite3.Connection, plex: PlexClient, settings: Setti
 
     For a file replaced under the same name: Plex keeps its stream id and updatedAt, and reports no size or date,
     so nothing else notices. Embedded tracks are left alone (re-extracting reads the whole video file).
+    Titles Plex no longer has are counted in `missing` and otherwise left as they are; the next sync removes them.
     """
-    _upsert_from_plex(conn, plex, settings, keys)
+    found = _upsert_from_plex(conn, plex, settings, keys)
+    missing = len(set(keys) - found)
+    keys = [k for k in keys if k in found]
     with conn:
         conn.executemany("UPDATE media SET sub_status = 'pending', sub_error = NULL"
                          " WHERE rating_key = ? AND sub_source = 'plex'", [(k,) for k in keys])
-    return index_pending_plex(conn, plex, settings, keys=keys)
+    st = index_pending_plex(conn, plex, settings, keys=keys)
+    st.missing = missing
+    return st
 
 
 def check_subtitle_tracks(conn: sqlite3.Connection, plex: PlexClient, settings: Settings) -> int:

@@ -69,7 +69,7 @@ def search_page(
     page: int = Query(1, ge=1, le=100),
     tab: str | None = Query(None, pattern="^(movies|shows)$"),
     full: bool = False,
-    reread: str = Query("", pattern=r"^(\d+,\d+,\d+)?$"),
+    reread: str = Query("", pattern=r"^(\d+,\d+,\d+,\d+|unreachable)?$"),
     conn: sqlite3.Connection = Depends(get_db),
     user: dict = Depends(require_user),
 ):
@@ -83,13 +83,14 @@ def search_page(
     hidden = ((scope.movie and not acc.can_see_media(conn, scope.movie))
               or (scope.show and not acc.can_see_show(conn, scope.show)))
     scope_info = None if hidden else catalog.describe_scope(conn, scope)
-    if scope_info is None and not scope.is_empty():
+    lost_title = scope_info is None and not scope.is_empty()
+    if lost_title:
         scope = catalog.Scope()  # stale/invalid (or not shared) keys: fall back to everything
     hits: list[index.Hit] = []
     q = q.strip()[:200]
     # Quotes are always searched inside a chosen movie or show; a quote with no title (an old link) is dropped.
-    no_title = bool(q) and scope.is_empty()
-    if no_title:
+    no_title = bool(q) and scope.is_empty() and not lost_title
+    if scope.is_empty():
         q = ""
     if q:
         hits = index.search(conn, q, limit=PAGE + 1, offset=(page - 1) * PAGE, access=acc, prefix=True,
@@ -103,9 +104,18 @@ def search_page(
     return _templates(request).TemplateResponse(request, "search.html", {
         "q": q, "scope": scope, "scope_info": scope_info, "hits": hits[:PAGE], "page": page, "more": more,
         "browse": browse, "tab": tab, "tabs": tabs, "no_title": no_title,
-        "reread": [int(x) for x in reread.split(",")] if reread and user.get("is_admin") else None,
+        "lost_title": lost_title,
+        "reread": _reread_result(reread) if user.get("is_admin") else None,
         "first_visit": conn.execute("SELECT 1 FROM renders WHERE user_id IS ? LIMIT 1", (user.get("plex_id"),)).fetchone() is None,
     })
+
+
+def _reread_result(value: str) -> dict | None:
+    if not value:
+        return None
+    if value == "unreachable":
+        return {"unreachable": True}
+    return dict(zip(("indexed", "failed", "lines", "missing"), map(int, value.split(","))))
 
 
 @router.post("/admin/reread")
@@ -126,18 +136,22 @@ def admin_reread(request: Request, movie: str = Form(""), show: str = Form(""), 
         back = f"/?show={scope.show}" + (f"&season={scope.season}" if scope.season is not None else "")
     else:
         raise HTTPException(422, "pick a movie or show")
-    if not keys or not settings.plex_url:
-        raise HTTPException(404, "title not found")
+    if not settings.plex_url:
+        raise HTTPException(404, "Plex isn't set up")
+    if not keys:  # removed by a sync since the page was opened: the page says so
+        return RedirectResponse(back, 303)
     plex = PlexClient(settings.plex_url, settings.plex_token.get_secret_value(), settings.plex_timeout_s)
     try:
         st = indexer.reread_subtitles(conn, plex, settings, keys)
-    except httpx.HTTPError as e:
-        raise HTTPException(502, f"couldn't reach Plex: {type(e).__name__}")
+    except httpx.HTTPError:
+        # Said on the page, not with a 502: Cloudflare replaces those with an error page of its own.
+        log.warning("couldn't re-read subtitles from Plex", exc_info=True)
+        return RedirectResponse(f"{back}&reread=unreachable", 303)
     finally:
         plex.close()
-    log.info("admin %s: re-read subtitles for %d titles (%d indexed, %d failed)",
-             admin.get("username"), len(keys), st.indexed, st.failed)
-    return RedirectResponse(f"{back}&reread={st.indexed},{st.failed},{st.lines}", 303)
+    log.info("admin %s: re-read subtitles for %d titles (%d indexed, %d failed, %d no longer in Plex)",
+             admin.get("username"), len(keys), st.indexed, st.failed, st.missing)
+    return RedirectResponse(f"{back}&reread={st.indexed},{st.failed},{st.lines},{st.missing}", 303)
 
 
 TRANSCRIPT_LINES = 400

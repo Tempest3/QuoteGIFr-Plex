@@ -1,4 +1,7 @@
-from quotegifr.plex import Item, choose_subtitle, lang_matches
+import httpx
+import pytest
+
+from quotegifr.plex import Item, PlexClient, choose_subtitle, lang_matches
 
 
 def st(id, codec="srt", lang="eng", tag="en", key=None, hi=False, forced=False, title=None, index=2):
@@ -48,3 +51,13 @@ def test_item_from_episode_metadata():
     it = Item.from_metadata(md, 2)
     assert (it.rating_key, it.show_title, it.season_key, it.season, it.episode, it.file_path, it.library_id) == \
         (5598, "Ahsoka", 5510, 1, 1, "/data/tv/a.mkv", 2)
+
+
+def test_metadata_of_deleted_titles_is_empty_but_other_errors_raise():
+    # Plex answers 404 when it has none of the requested titles.
+    def client(status):
+        http = httpx.Client(base_url="http://plex", transport=httpx.MockTransport(lambda r: httpx.Response(status)))
+        return PlexClient("http://plex", "t", client=http)
+    assert client(404).metadata([1, 2]) == []
+    with pytest.raises(httpx.HTTPStatusError):
+        client(500).metadata([1])

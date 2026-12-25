@@ -182,10 +182,16 @@ class PlexClient:
                 return
 
     def metadata(self, rating_keys: list[int]) -> list[dict]:
-        """Full metadata (with streams) for up to ~100 items in one request."""
+        """Full metadata (with streams) for up to ~100 items in one request. Items Plex no longer has are left out."""
         if not rating_keys:
             return []
-        return self._get("/library/metadata/" + ",".join(str(k) for k in rating_keys)).get("Metadata", [])
+        try:
+            mc = self._get("/library/metadata/" + ",".join(str(k) for k in rating_keys))
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:  # Plex's answer when it has none of them
+                return []
+            raise
+        return mc.get("Metadata", [])
 
     def photo(self, rating_key: int, width: int, height: int) -> bytes:
         """The item's artwork (poster / season poster / episode still), resized by Plex."""

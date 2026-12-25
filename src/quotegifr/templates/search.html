@@ -5,6 +5,7 @@
 {#- Home: pick a movie or show first (quotes are always searched inside one). -#}
 <h1 class="visually-hidden">QuoteGIFr: find a movie or show</h1>
 {% if first_visit %}<p class="intro">Find a line from any movie or show, make a GIF of it, and paste it into a chat.</p>{% endif %}
+{% if lost_title %}<p class="notice" role="status">That movie or show isn't available here. It may have been removed from Plex.</p>{% endif %}
 {% if no_title %}<p class="notice">Pick a movie or show first, then search it for a quote.</p>{% endif %}
 {% else %}
 <h1 class="visually-hidden">Search {{ scope_info.parts[0] }}</h1>
@@ -48,8 +49,16 @@
 {% if scope_info and not scope_info.searchable %}
   <p class="notice">This title has no searchable subtitles yet ({{ scope_info.sub_status }}).</p>
 {% endif %}
-{% if reread %}
-  <p class="notice" role="status">Subtitles read again from Plex: {{ reread[0] }} title{{ "" if reread[0] == 1 else "s" }} updated ({{ "{:,}".format(reread[2]) }} lines){% if reread[1] %}, {{ reread[1] }} failed{% endif %}.</p>
+{% if reread and reread.unreachable %}
+  <p class="notice" role="alert">Couldn't read this from Plex: it isn't answering, or it reported an error. Check that Plex is running, then try again.</p>
+{% elif reread %}
+  {% if reread.missing %}
+    <p class="notice" role="alert">
+      {%- if scope.show and not scope.episode %}{{ reread.missing }} episode{{ " is" if reread.missing == 1 else "s are" }}{% else %}This title is{% endif %} no longer in Plex: deleted, or added again as a new entry. The next library sync removes {{ "them" if reread.missing > 1 else "it" }} from QuoteGIFr too.</p>
+  {% endif %}
+  {% if reread.indexed or reread.failed or not reread.missing %}
+    <p class="notice" role="status">Subtitles read again from Plex: {{ reread.indexed }} title{{ "" if reread.indexed == 1 else "s" }} updated ({{ "{:,}".format(reread.lines) }} lines){% if reread.failed %}, {{ reread.failed }} failed{% endif %}.</p>
+  {% endif %}
 {% endif %}
 {% if current_user and current_user.is_admin and not scope.is_empty() and not q %}
   {#- Admins only: for a subtitle file replaced under the same name, which Plex gives no sign of. -#}

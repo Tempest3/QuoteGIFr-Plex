@@ -34,7 +34,7 @@ class FakePlex:
 
     def metadata(self, keys):
         self.metadata_calls += 1
-        return [self.items[k] for k in keys]
+        return [self.items[k] for k in keys if k in self.items]
 
     def download_stream(self, stream_id):
         self.downloads.append(stream_id)
@@ -188,6 +188,18 @@ def test_reread_downloads_a_same_named_replacement_again(conn, tmp_path):
     plex.downloads.clear()
     st = indexer.reread_subtitles(conn, plex, s, [1])
     assert plex.downloads == [10] and st.indexed == 1 and _status(conn, 1) == (10, "indexed")
+
+
+def test_reread_leaves_titles_plex_no_longer_has(conn, tmp_path):
+    plex = FakePlex([md(1), md(2)])
+    s = settings(tmp_path)
+    indexer.sync_library(conn, plex, s)
+    indexer.index_pending_plex(conn, plex, s)
+    del plex.items[2]
+    plex.downloads.clear()
+    st = indexer.reread_subtitles(conn, plex, s, [1, 2])
+    assert (st.indexed, st.failed, st.missing) == (1, 0, 1) and plex.downloads == [10]
+    assert _status(conn, 2) == (20, "indexed")
 
 
 def test_a_vanished_track_is_followed_to_the_new_one(conn, tmp_path):

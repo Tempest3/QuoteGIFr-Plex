@@ -3,6 +3,7 @@ import json
 import re
 import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -404,3 +405,26 @@ def test_admin_rereads_a_titles_subtitles(tmp_path, monkeypatch):
         page = client.get(r.headers["location"]).text
         assert "Subtitles read again from Plex: 1 title updated" in page
         assert client.post("/admin/reread", data={}).status_code == 422
+
+        # Plex doesn't answer: said on the title's page (Cloudflare would hide a 502's text)
+        def down(keys):
+            raise httpx.ConnectError("refused")
+        monkeypatch.setattr(fake, "metadata", down)
+        r = client.post("/admin/reread", data={"movie": "1"})
+        assert r.status_code == 200 and "read this from Plex" in r.text and 'action="/admin/reread"' in r.text
+        monkeypatch.undo()
+        monkeypatch.setattr(web, "PlexClient", lambda *a, **k: fake)
+
+        # deleted from Plex
+        fake.items.clear()
+        r = client.post("/admin/reread", data={"movie": "1"})
+        assert r.status_code == 200 and "This title is no longer in Plex" in r.text
+        assert "Subtitles read again" not in r.text
+
+        # and then removed by a sync, with the page still open
+        c = db.connect(s.db_path)
+        with c:
+            c.execute("DELETE FROM media WHERE rating_key = 1")
+        c.close()
+        r = client.post("/admin/reread", data={"movie": "1"})
+        assert r.status_code == 200 and "have been removed from Plex" in r.text
